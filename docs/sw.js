@@ -1,7 +1,7 @@
 /* Elias Fit Service Worker – macht die App offline-fähig.
    Strategie: gecachte Datei sofort ausliefern, im Hintergrund aktualisieren
    (Updates erscheinen beim nächsten Start der App). */
-const CACHE = 'fitlog-v7';
+const CACHE = 'fitlog-v8';
 const VENDOR_CACHE = 'fitlog-vendor-mediapipe-0.10.14'; // bleibt über App-Updates erhalten
 const ASSETS = [
   './',
