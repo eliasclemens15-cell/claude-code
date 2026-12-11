@@ -50,6 +50,24 @@ eine grobe Auswertung (z. B. Tiefe bei Kniebeugen, Bewegungsweg beim Drücken).
 - Videos sind **nicht** im JSON-Backup und nicht in geteilten Plänen – im Video „Sichern“ legt
   eine Kopie in Fotos/Dateien ab.
 
+## Mit Claude zusammenarbeiten (ohne API, ohne Kosten)
+
+- **Pro Übung**: Sätze mit kg, Wiederholungen und RPE, eine Notiz und beliebig viele Videos/Fotos.
+- **„Training an Claude schicken“** (unten im Training): teilt alle Übungen mit Sätzen, RPE und Notizen
+  als Text plus bis zu 10 Bilder (Fotos und je Video ein Übersichtsbild mit 6 Momenten, Skelett und
+  Winkeln) über das Teilen-Menü – z. B. an die Claude-App.
+- **Einfügen per Text**: *Pläne → Plan oder Training einfügen* (oder im leeren Training „Training aus Text
+  einfügen“). Versteht Blöcke wie
+  ```
+  PLAN: Ganzkörper
+  TAG: A (Mo, Do)
+  Kniebeugen | 4 x 6-8 | RPE 8 | 100 kg | Pause 3:00 | Hinweis: …
+  TRAINING: 11.12.2026
+  Kniebeugen | 100 x 5 @ 8, 100 x 5 @ 8,5 | Notiz: …
+  ```
+  „Anleitung für Claude kopieren“ liefert Claude genau dieses Format. Unverständliche Zeilen werden
+  angezeigt und nicht übernommen.
+
 ## Auf dem iPhone installieren
 
 1. Die Seite in **Safari** öffnen (GitHub Pages: *Settings → Pages → Deploy from a branch →
