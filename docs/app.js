@@ -331,6 +331,7 @@ function sanitize(d) {
         };
         const tg = cleanTarget(en.target);
         if (tg) entry.target = tg;
+        if (typeof en.note === 'string' && en.note.trim()) entry.note = en.note.slice(0, 500);
         return entry;
       });
     for (const en of entries) {
@@ -618,7 +619,8 @@ function renderTraining() {
         icon('plan', 20), `${date === todayStr() ? 'Heute' : WD[isoWd(date) - 1]} dran: ${day.name} · ${plan.name}`)),
       h('button', { class: `btn btn-block${due.length ? '' : ' btn-primary'}`, type: 'button', onclick: () => pickExercise(date) }, icon('plus', 20), 'Übung hinzufügen'),
       state.plans.some((pl) => pl.days.some((d) => d.items.length)) ? h('button', { class: 'btn btn-block', type: 'button', onclick: () => pickPlanDay(date) }, icon('plan', 20), 'Plan-Training starten') : null,
-      prev ? h('button', { class: 'btn btn-block', type: 'button', onclick: () => copyWorkout(prev, date) }, `Training vom ${dfDay.format(fromDateStr(prev.date))} übernehmen`) : null));
+      prev ? h('button', { class: 'btn btn-block', type: 'button', onclick: () => copyWorkout(prev, date) }, `Training vom ${dfDay.format(fromDateStr(prev.date))} übernehmen`) : null,
+      h('button', { class: 'btn btn-block', type: 'button', onclick: () => openImport() }, 'Training aus Text einfügen')));
     return page;
   }
 
@@ -643,6 +645,9 @@ function renderTraining() {
       class: 'input', rows: '2', placeholder: 'Notiz zum Training (optional)', 'aria-label': 'Notiz zum Training',
       oninput: (e) => { w.note = e.target.value; save(); },
     }, w.note || ''),
+    h('section', { class: 'card claude-card' },
+      h('button', { class: 'btn btn-primary btn-block', type: 'button', onclick: (e) => shareWorkout(w, e.currentTarget) }, icon('share', 20), 'Training an Claude schicken'),
+      h('p', { class: 'small muted', style: 'margin-top:8px' }, 'Schickt alle Übungen mit Sätzen, RPE, Notizen, Fotos und Video-Übersichten (mit Skelett) gesammelt an die Claude-App. Kostet nichts extra.')),
     h('button', {
       class: 'btn btn-danger btn-block', type: 'button',
       onclick: () => {
@@ -761,12 +766,17 @@ function entryCard(w, entry, onChange) {
       last ? [`Letztes Mal (${dfDay.format(fromDateStr(last.date))}): `, h('b', {}, fmtSets(last.sets, timed))] : 'Noch keine Vergleichswerte – das ist dein Startpunkt.'),
     videoStrip(entry.exerciseId, w.date),
     setsEl,
+    h('textarea', {
+      class: 'input entry-note', rows: '1', maxlength: '500', 'aria-label': `Notiz zu ${exName(entry.exerciseId)}`,
+      placeholder: 'Notiz zur Übung (z. B. wie es sich angefühlt hat)',
+      oninput: (e) => { const v = e.target.value.slice(0, 500); if (v.trim()) entry.note = v; else delete entry.note; save(); },
+    }, entry.note || ''),
     h('div', { class: 'entry-foot' },
       h('button', { class: 'btn btn-small', type: 'button', onclick: addSet }, icon('plus', 18), 'Satz'),
       h('button', { class: 'btn btn-small', type: 'button', 'aria-label': 'Letzten Satz entfernen', onclick: removeLast }, icon('minus', 18), 'Satz'),
       h('button', { class: 'btn btn-small', type: 'button', 'aria-label': `Pause starten (${fmtTime(rest())})`, onclick: () => startRest(rest(), exName(entry.exerciseId)) },
         icon('timer', 18), fmtTime(rest())),
-      h('button', { class: 'btn btn-small', type: 'button', 'aria-label': 'Video hinzufügen', onclick: () => pickVideo(entry.exerciseId, w.date) }, icon('video', 18), 'Video'),
+      h('button', { class: 'btn btn-small', type: 'button', 'aria-label': 'Video oder Foto hinzufügen', onclick: () => pickVideo(entry.exerciseId, w.date) }, icon('video', 18), 'Video/Foto'),
       prEl, volEl));
 
   function refresh() {
@@ -1409,8 +1419,8 @@ function renderSettings() {
   page.append(h('div', { class: 'stack' },
     h('div', { class: 'list' },
       h('button', { class: 'row', type: 'button', onclick: () => go('videos') },
-        h('div', { class: 'main' }, h('div', { class: 'title' }, 'Videos'),
-          h('div', { class: 'sub' }, mediaCache.length ? `${mediaCache.length} ${mediaCache.length === 1 ? 'Video' : 'Videos'} · ${fmtBytes(mediaCache.reduce((a, m) => a + (m.size || 0), 0))}` : 'Trainingsvideos mit Skelett-Ansicht')),
+        h('div', { class: 'main' }, h('div', { class: 'title' }, 'Videos & Fotos'),
+          h('div', { class: 'sub' }, mediaCache.length ? `${mediaCache.length} ${mediaCache.length === 1 ? 'Datei' : 'Dateien'} · ${fmtBytes(mediaCache.reduce((a, m) => a + (m.size || 0), 0))}` : 'Trainingsvideos mit Skelett-Ansicht')),
         h('span', { class: 'chev' }, icon('chevR', 18))),
       h('button', { class: 'row', type: 'button', onclick: () => go('exercises') },
         h('div', { class: 'main' }, h('div', { class: 'title' }, 'Übungen verwalten'),
@@ -1501,7 +1511,7 @@ function renderPlans() {
         h('span', { class: 'chev' }, icon('chevR', 18))))));
   }
   page.append(h('div', { class: 'actions', style: 'margin-top:14px' },
-    h('button', { class: 'btn btn-block', type: 'button', onclick: () => openImport() }, 'Plan oder Ergebnisse einfügen')));
+    h('button', { class: 'btn btn-block', type: 'button', onclick: () => openImport() }, 'Plan oder Training einfügen')));
   return page;
 }
 
@@ -2141,22 +2151,214 @@ function showPreview(sheet, payload, code, viaLink = false) {
   sheet.setBody(h('div', { class: 'form-grid' }, h('div', { class: 'card' }, info),
     blocked ? null : needCopy ? [
       h('button', { class: 'btn btn-primary btn-block', type: 'button', onclick: () => copyText(code) }, 'Code kopieren'),
-      h('p', { class: 'small muted' }, `Öffne danach ${APP_NAME} über das Icon auf deinem Home-Bildschirm → „Pläne“ → „Plan oder Ergebnisse einfügen“ und füge den Code ein.`),
+      h('p', { class: 'small muted' }, `Öffne danach ${APP_NAME} über das Icon auf deinem Home-Bildschirm → „Pläne“ → „Plan oder Training einfügen“ und füge den Code ein.`),
       h('button', { class: 'btn btn-block', type: 'button', onclick: apply }, 'Trotzdem hier in Safari übernehmen'),
     ] : h('button', { class: 'btn btn-primary btn-block', type: 'button', onclick: apply }, 'Übernehmen')));
 }
 
+/* ----- Einfügen per Text (z. B. von Claude aus einem Screenshot geschrieben) ----- */
+
+const CLAUDE_TEMPLATE = `Bitte lies den Trainingsplan bzw. mein Training aus dem Bild und schreib es für meine App „Elias Fit“ genau in diesem Format – nur den Block, ohne Erklärungen und ohne Formatierung:
+
+Für einen Plan:
+PLAN: Name des Plans
+TAG: Push (Di, Fr)
+Bankdrücken | 4 x 6-8 | RPE 8 | 80 kg | Pause 2:30 | Hinweis: Tempo 3-1-1
+Seitheben | 3 x 12-15 | RPE 9
+
+Für ein erledigtes Training:
+TRAINING: 11.12.2026
+Kniebeugen | 100 x 5 @ 8, 100 x 5 @ 8,5, 105 x 4 @ 9 | Notiz: letzter Satz zäh
+Klimmzüge | 0 x 8 @ 8, 0 x 7 @ 9
+Plank | 0 x 45 s, 0 x 40 s
+
+Regeln: Gewicht in kg vor dem x (0 = ohne Zusatzgewicht), Wiederholungen danach (bei Zeit-Übungen Sekunden mit „s“), RPE nach dem @. Sätze mit Komma und Leerzeichen trennen. Wochentage als Mo, Di, Mi, Do, Fr, Sa, So. Übungsnamen auf Deutsch. Lass weg, was nicht im Bild steht.`;
+
+const WD_KEYS = { mo: 1, di: 2, mi: 3, do: 4, fr: 5, sa: 6, so: 7 };
+const numDe = (v) => { const n = Number(String(v).trim().replace(',', '.')); return Number.isFinite(n) ? n : null; };
+
+function parseDateDe(v) {
+  const t = String(v || '').trim().toLowerCase();
+  if (!t || t === 'heute') return todayStr();
+  if (t === 'gestern') return addDays(todayStr(), -1);
+  if (DATE_RE.test(t)) return t;
+  const m = /^(\d{1,2})\.(\d{1,2})\.(\d{2,4})?$/.exec(t);
+  if (!m) return null;
+  let y = m[3] ? Number(m[3]) : new Date().getFullYear();
+  if (y < 100) y += 2000;
+  const d = new Date(y, Number(m[2]) - 1, Number(m[1]));
+  return d.getMonth() === Number(m[2]) - 1 ? toDateStr(d) : null;
+}
+
+/** Ein Satz: „100 x 5 @ 8“, „0 x 45 s“, „5 @ 8“ (ohne Gewicht), „Eigengewicht x 10“. */
+function parseSetDe(v) {
+  const t = String(v).toLowerCase().replace(/×/g, 'x').replace(/eigengewicht|bw|kg|wdh\.?|reps?/g, '').replace(/rpe/g, '').replace(/\s+/g, ' ').trim();
+  const m = /^(?:(\d+(?:[.,]\d+)?)\s*x\s*)?(\d+)\s*(s|sek)?\s*(?:@\s*(\d+(?:[.,]\d+)?))?$/.exec(t);
+  if (!m) return null;
+  const w = m[1] != null ? numDe(m[1]) : null;
+  const r = Number(m[2]);
+  const p = m[4] != null ? numDe(m[4]) : null;
+  if (!(r > 0) || r > 9999) return null;
+  const set = { w: w && w > 0 && w < 1000 ? w : null, r, d: true };
+  if (p != null && p >= 1 && p <= 10) set.p = p;
+  return { set, timed: !!m[3] };
+}
+
+function splitFields(line) {
+  if (line.includes('|')) return line.split('|').map((x) => x.trim()).filter(Boolean);
+  const i = line.indexOf(':');
+  return i > 0 ? [line.slice(0, i).trim(), line.slice(i + 1).trim()] : [line.trim()];
+}
+
+function parsePlanItem(fields) {
+  const it = { n: fields[0].slice(0, 80), sets: 3, rmin: null, rmax: null, rpe: null, w: null, rest: null, note: '', timed: false };
+  const bad = [];
+  for (const f of fields.slice(1)) {
+    const t = f.toLowerCase().replace(/×/g, 'x').trim();
+    let m;
+    if ((m = /^(\d+)\s*x\s*(\d+)(?:\s*[-–]\s*(\d+))?\s*(s|sek)?$/.exec(t))) {
+      it.sets = Math.min(20, Number(m[1]) || 3); it.rmin = Number(m[2]) || null;
+      it.rmax = m[3] && Number(m[3]) > it.rmin ? Number(m[3]) : null; it.timed = !!m[4];
+    } else if ((m = /^rpe\s*(\d+(?:[.,]\d+)?)$/.exec(t))) { const r = numDe(m[1]); it.rpe = r >= 1 && r <= 10 ? r : null; }
+    else if ((m = /^(\d+(?:[.,]\d+)?)\s*kg$/.exec(t))) { const w = numDe(m[1]); it.w = w > 0 && w < 1000 ? w : null; }
+    else if ((m = /^pause\s*(\d+):(\d{2})$/.exec(t))) it.rest = Math.min(900, Math.max(15, Number(m[1]) * 60 + Number(m[2])));
+    else if ((m = /^pause\s*(\d+)\s*(s|sek|min)?$/.exec(t))) it.rest = Math.min(900, Math.max(15, Number(m[1]) * (m[2] === 'min' ? 60 : 1)));
+    else if ((m = /^(hinweis|notiz)\s*:\s*(.+)$/i.exec(f))) it.note = m[2].slice(0, 300);
+    else bad.push(f);
+  }
+  return { it, bad };
+}
+
+function parseTrainingEntry(fields) {
+  const en = { n: fields[0].slice(0, 80), sets: [], note: '', timed: false };
+  const bad = [];
+  for (const f of fields.slice(1)) {
+    const nm = /^(notiz|hinweis)\s*:\s*(.+)$/i.exec(f);
+    if (nm) { en.note = nm[2].slice(0, 500); continue; }
+    for (const part of f.split(/,\s+|;\s*/)) {
+      if (!part.trim()) continue;
+      const ps = parseSetDe(part);
+      if (ps) { en.sets.push(ps.set); if (ps.timed) en.timed = true; } else bad.push(part.trim());
+    }
+  }
+  return { en, bad };
+}
+
+/** Liest PLAN:/TAG:/TRAINING:-Blöcke. Unverständliche Zeilen landen in `unknown` (nichts wird geraten). */
+function parseTextImport(text) {
+  const out = { plans: [], trainings: [], unknown: [] };
+  let mode = null; let plan = null; let day = null; let tr = null;
+  for (let raw of String(text).split(/\r?\n/)) {
+    let line = raw.replace(/\*\*/g, '').replace(/^\s*(?:[-•*]|\d+\.)\s+/, '').trim();
+    if (!line || line.startsWith('```') || line.startsWith('#') || line.startsWith('//')) continue;
+    let m;
+    if ((m = /^plan\s*:\s*(.*)$/i.exec(line))) {
+      plan = { name: (m[1] || 'Plan').slice(0, 60), days: [] }; out.plans.push(plan); mode = 'plan'; day = null; continue;
+    }
+    if ((m = /^tag\s*:\s*(.*)$/i.exec(line)) && plan) {
+      const dm = /^(.*?)\s*\(([^)]*)\)\s*$/.exec(m[1]);
+      const name = (dm ? dm[1] : m[1]).trim() || `Tag ${String.fromCharCode(65 + plan.days.length)}`;
+      const wd = dm ? [...new Set(dm[2].split(/[,\s/]+/).map((x) => WD_KEYS[x.slice(0, 2).toLowerCase()]).filter(Boolean))].sort() : [];
+      day = { name: name.slice(0, 60), wd, items: [] }; plan.days.push(day); continue;
+    }
+    if ((m = /^training\s*:\s*(.*)$/i.exec(line))) {
+      const date = parseDateDe(m[1]);
+      if (!date) { out.unknown.push(line); mode = null; continue; }
+      tr = { date, note: '', entries: [] }; out.trainings.push(tr); mode = 'training'; continue;
+    }
+    if (mode === 'training' && (m = /^notiz\s*:\s*(.+)$/i.exec(line))) { tr.note = m[1].slice(0, 500); continue; }
+    const fields = splitFields(line);
+    if (mode === 'plan' && fields.length > 1) {
+      if (!day) { day = { name: 'Tag A', wd: [], items: [] }; plan.days.push(day); }
+      const { it, bad } = parsePlanItem(fields);
+      day.items.push(it);
+      if (bad.length) out.unknown.push(`${it.n}: ${bad.join(' | ')}`);
+    } else if (mode === 'training' && fields.length > 1) {
+      const { en, bad } = parseTrainingEntry(fields);
+      if (en.sets.length || en.note) tr.entries.push(en);
+      if (bad.length) out.unknown.push(`${en.n}: ${bad.join(', ')}`);
+    } else {
+      out.unknown.push(line);
+    }
+  }
+  out.plans = out.plans.filter((pl) => pl.days.some((d) => d.items.length));
+  out.trainings = out.trainings.filter((t) => t.entries.length);
+  return out;
+}
+
+function resolveExercise(name, timed) {
+  const key = name.trim().toLowerCase();
+  let e = state.exercises.find((x) => x.name.toLowerCase() === key);
+  if (!e) { e = { id: uid(), name: name.trim().slice(0, 80), group: 'Sonstiges', rest: null, timed: !!timed, archived: false }; state.exercises.push(e); }
+  e.archived = false;
+  return e.id;
+}
+
+function applyTextImport(parsed) {
+  let goPlan = null; let goDate = null;
+  for (const pl of parsed.plans) {
+    const plan = {
+      id: uid(), name: pl.name, note: '', author: state.settings.name, mine: true,
+      days: pl.days.filter((d) => d.items.length).map((d) => ({
+        id: uid(), name: d.name, wd: d.wd,
+        items: d.items.map((it) => ({ id: uid(), ex: resolveExercise(it.n, it.timed), sets: it.sets, rmin: it.rmin, rmax: it.rmax, rpe: it.rpe, w: it.w, rest: it.rest, note: it.note })),
+      })),
+    };
+    state.plans.unshift(plan);
+    goPlan = plan.id;
+  }
+  for (const t of parsed.trainings) {
+    const w = ensureWorkout(t.date);
+    if (t.note) w.note = w.note ? `${w.note}\n${t.note}` : t.note;
+    for (const en of t.entries) {
+      const exId = resolveExercise(en.n, en.timed);
+      let entry = w.entries.find((e) => e.exerciseId === exId);
+      if (!entry) { entry = { exerciseId: exId, sets: [] }; w.entries.push(entry); }
+      if (en.sets.length) entry.sets = en.sets.map((x) => ({ ...x }));
+      if (en.note) entry.note = en.note;
+    }
+    goDate = t.date;
+  }
+  save(true);
+  if (goDate) go('training', { date: goDate });
+  else if (goPlan) go('plans', { plan: { id: goPlan, mode: 'plan' } });
+}
+
+function showTextPreview(sheet, parsed) {
+  const setTxt = (x, timed) => `${x.w ? `${fmt(x.w)} kg × ` : ''}${x.r}${timed ? ' s' : ''}${x.p ? ` @${fmt(x.p)}` : ''}`;
+  const blocks = [];
+  for (const pl of parsed.plans) {
+    blocks.push(h('div', { class: 'card' }, h('h3', {}, `Neuer Plan: ${pl.name}`),
+      pl.days.map((d) => [h('p', { class: 'small', style: 'margin-top:8px;font-weight:700' }, `${d.name}${d.wd.length ? ` (${wdText(d.wd)})` : ''}`),
+        h('ul', { class: 'small', style: 'margin:4px 0 0;padding-left:20px' }, d.items.map((it) => h('li', {}, `${it.n} – ${targetLine(it, it.timed)}${it.note ? ` – ${it.note}` : ''}`)))])));
+  }
+  for (const t of parsed.trainings) {
+    const w = workoutOn(t.date);
+    const replaced = t.entries.filter((en) => w && w.entries.some((e) => { const x = exById(e.exerciseId); return x && x.name.toLowerCase() === en.n.toLowerCase() && e.sets.some(isDone); }));
+    blocks.push(h('div', { class: 'card' }, h('h3', {}, `Training am ${dfShort.format(fromDateStr(t.date))}`),
+      h('ul', { class: 'small', style: 'margin:6px 0 0;padding-left:20px' }, t.entries.map((en) => h('li', {}, `${en.n}: ${en.sets.length ? en.sets.map((x) => setTxt(x, en.timed)).join(', ') : 'keine Sätze'}${en.note ? ` – Notiz: ${en.note}` : ''}`))),
+      replaced.length ? h('p', { class: 'small', style: 'margin-top:8px' }, `Achtung: Für ${replaced.map((e) => e.n).join(', ')} gibt es an dem Tag schon Sätze – die werden ersetzt.`) : null,
+      t.note ? h('p', { class: 'small muted', style: 'margin-top:6px' }, `Notiz: ${t.note}`) : null));
+  }
+  if (parsed.unknown.length) {
+    blocks.push(h('div', { class: 'card' }, h('p', { class: 'small', style: 'font-weight:700' }, 'Das habe ich nicht verstanden (wird nicht übernommen):'),
+      h('ul', { class: 'small muted', style: 'margin:4px 0 0;padding-left:20px' }, parsed.unknown.slice(0, 12).map((u) => h('li', {}, u)))));
+  }
+  sheet.setBody(h('div', { class: 'form-grid' }, blocks,
+    h('button', { class: 'btn btn-primary btn-block', type: 'button', onclick: () => { applyTextImport(parsed); sheet.close(); toast('Übernommen'); } }, 'Übernehmen')));
+}
+
 function openImport(prefill = '') {
   const area = h('textarea', { class: 'input', rows: '5', placeholder: 'Nachricht oder Link hier einfügen …', 'aria-label': 'Nachricht oder Link', autocapitalize: 'off', autocorrect: 'off', spellcheck: 'false' }, prefill);
-  const sheet = openSheet('Plan oder Ergebnisse einfügen', h('div'));
+  const sheet = openSheet('Plan oder Training einfügen', h('div'));
   const proceed = async () => {
     const code = parseCode(area.value);
-    if (!code) return;
+    if (!code) { const parsed = parseTextImport(area.value); if (parsed.plans.length || parsed.trainings.length) showTextPreview(sheet, parsed); return; }
     try { showPreview(sheet, await unpack(code), code); } catch (e) { toast(e.message || 'Der Code ist ungültig', true); }
   };
   area.addEventListener('input', proceed);
   sheet.setBody(h('div', { class: 'form-grid' },
-    h('p', { class: 'small muted' }, 'Füge die Nachricht oder den Link ein, den du bekommen hast.'),
+    h('p', { class: 'small muted' }, 'Füge einen Plan- oder Ergebnis-Link ein – oder den Text, den Claude dir aus einem Screenshot geschrieben hat (Zeilen mit PLAN: oder TRAINING:).'),
     area,
     h('button', {
       class: 'btn btn-primary btn-block', type: 'button',
@@ -2164,7 +2366,9 @@ function openImport(prefill = '') {
         try { area.value = await navigator.clipboard.readText(); } catch { toast('Tippe lange ins Feld und wähle „Einfügen“'); return; }
         proceed();
       },
-    }, 'Aus Zwischenablage einfügen')));
+    }, 'Aus Zwischenablage einfügen'),
+    h('button', { class: 'btn btn-block', type: 'button', onclick: () => copyText(CLAUDE_TEMPLATE) }, 'Anleitung für Claude kopieren'),
+    h('p', { class: 'small muted' }, 'So geht’s: Anleitung kopieren, in der Claude-App zusammen mit dem Screenshot deines Plans oder Trainings schicken, Claudes Antwort kopieren und hier einfügen.')));
   if (prefill) proceed();
 }
 
@@ -2264,7 +2468,7 @@ function videoThumb(blob) {
   });
 }
 
-const videoInput = h('input', { type: 'file', accept: 'video/*', multiple: true, hidden: true, 'aria-hidden': 'true' });
+const videoInput = h('input', { type: 'file', accept: 'video/*,image/*', multiple: true, hidden: true, 'aria-hidden': 'true' });
 document.body.append(videoInput);
 let videoTarget = null;
 videoInput.addEventListener('change', async () => {
@@ -2280,8 +2484,39 @@ function pickVideo(exerciseId, date) {
   videoInput.click();
 }
 
+/** Vorschaubild für ein Foto. */
+async function imageThumb(blob) {
+  const img = await loadImage(blob);
+  const w = 240; const hh = Math.round((w * img.naturalHeight) / img.naturalWidth) || 320;
+  const c = document.createElement('canvas'); c.width = w; c.height = hh;
+  c.getContext('2d').drawImage(img, 0, 0, w, hh);
+  return c.toDataURL('image/jpeg', 0.72);
+}
+function loadImage(blob) {
+  return new Promise((ok, no) => {
+    const u = URL.createObjectURL(blob);
+    const img = new Image();
+    img.onload = () => { URL.revokeObjectURL(u); ok(img); };
+    img.onerror = () => { URL.revokeObjectURL(u); no(new Error('Bild nicht lesbar')); };
+    img.src = u;
+  });
+}
+
 async function addVideo(file, { exerciseId, date }) {
-  if (!file.type.startsWith('video/') && !/\.(mov|mp4|m4v|webm)$/i.test(file.name)) { toast('Das ist kein Video', true); return; }
+  const isImage = file.type.startsWith('image/') || /\.(jpe?g|png|heic|heif|webp|gif)$/i.test(file.name);
+  if (isImage) {
+    try {
+      const thumb = await imageThumb(file);
+      const meta = { id: uid(), kind: 'image', exerciseId, date, name: file.name.slice(0, 120), type: file.type || 'image/jpeg', size: file.size, thumb, created: new Date().toISOString() };
+      await videoSave(meta, file);
+      toast('Foto gespeichert'); render();
+    } catch (e) {
+      console.warn(e);
+      toast(e && e.name === 'QuotaExceededError' ? 'Nicht genug Speicher für dieses Foto' : 'Foto konnte nicht gelesen werden', true);
+    }
+    return;
+  }
+  if (!file.type.startsWith('video/') && !/\.(mov|mp4|m4v|webm)$/i.test(file.name)) { toast('Das ist kein Video oder Foto', true); return; }
   if (file.size > 800e6 && !confirm(`Das Video ist ${fmtBytes(file.size)} groß und braucht viel Speicher auf dem iPhone. Trotzdem speichern?`)) return;
   toast('Video wird gespeichert …');
   try {
@@ -2298,9 +2533,10 @@ async function addVideo(file, { exerciseId, date }) {
 }
 
 function videoTile(m, opts = {}) {
-  return h('button', { class: 'vthumb', type: 'button', 'aria-label': `Video ${exName(m.exerciseId)} vom ${dfDay.format(fromDateStr(m.date))} ansehen`, onclick: () => openViewer(m) },
+  const img = m.kind === 'image';
+  return h('button', { class: 'vthumb', type: 'button', 'aria-label': `${img ? 'Foto' : 'Video'} ${exName(m.exerciseId)} vom ${dfDay.format(fromDateStr(m.date))} ansehen`, onclick: () => (img ? openImageViewer(m) : openViewer(m)) },
     m.thumb ? h('img', { src: m.thumb, alt: '' }) : h('span', { class: 'vthumb-ph' }, icon('video', 26)),
-    h('span', { class: 'vthumb-play' }, icon('play', 16)),
+    img ? null : h('span', { class: 'vthumb-play' }, icon('play', 16)),
     m.duration ? h('span', { class: 'vthumb-d' }, fmtDur(m.duration)) : null,
     opts.label ? h('span', { class: 'vthumb-l' }, opts.label) : null);
 }
@@ -2312,10 +2548,10 @@ function videoStrip(exId, date) {
 }
 
 function renderVideos() {
-  const page = h('div', { class: 'page' }, backLink('Mehr', () => go('more')), pageHead('Videos',
-    h('button', { class: 'btn btn-small btn-primary', type: 'button', onclick: () => openExercisePicker({ onPick: (exId) => pickVideo(exId, todayStr()) }) }, icon('plus', 18), 'Video')));
+  const page = h('div', { class: 'page' }, backLink('Mehr', () => go('more')), pageHead('Videos & Fotos',
+    h('button', { class: 'btn btn-small btn-primary', type: 'button', onclick: () => openExercisePicker({ onPick: (exId) => pickVideo(exId, todayStr()) }) }, icon('plus', 18), 'Neu')));
   const usage = h('p', { class: 'small muted', style: 'margin-bottom:12px' },
-    `${mediaCache.length} ${mediaCache.length === 1 ? 'Video' : 'Videos'} · ${fmtBytes(mediaCache.reduce((a, m) => a + (m.size || 0), 0))} auf diesem Gerät`);
+    `${mediaCache.length} ${mediaCache.length === 1 ? 'Datei' : 'Dateien'} · ${fmtBytes(mediaCache.reduce((a, m) => a + (m.size || 0), 0))} auf diesem Gerät`);
   page.append(usage);
   if (navigator.storage && navigator.storage.estimate) {
     navigator.storage.estimate().then((e) => { if (e && e.quota) usage.textContent += ` · noch ca. ${fmtBytes(Math.max(0, e.quota - e.usage))} frei`; }).catch(() => {});
@@ -2506,8 +2742,6 @@ function openViewer(meta) {
     ctx.clearRect(0, 0, r.ew, r.eh);
     if (!opt.skel || !pose || !lib) return;
     const P = (q) => [r.x + q.x * r.w, r.y + q.y * r.h];
-    const sideOf = (i) => (i <= 10 ? 'C' : i % 2 ? 'L' : 'R');
-    const color = { L: '#3987e5', R: '#eb6834', C: '#ffffff' };
     // Bewegungsbahn
     if (opt.trail) {
       const pts = trail.filter((t) => t.k === opt.trail && t.t <= video.currentTime + 0.02 && t.t >= video.currentTime - 4).sort((a, b) => a.t - b.t);
@@ -2516,38 +2750,7 @@ function openViewer(meta) {
         ctx.beginPath(); pts.forEach((t, i) => { const [x, y] = P(t); if (i) ctx.lineTo(x, y); else ctx.moveTo(x, y); }); ctx.stroke();
       }
     }
-    // Knochen
-    for (const c of lib.conns) {
-      const a = pose[c.start]; const b = pose[c.end];
-      if (vis(a) < 0.5 || vis(b) < 0.5 || (c.start <= 10 && c.end <= 10)) continue;
-      const [x1, y1] = P(a); const [x2, y2] = P(b);
-      const sa = sideOf(c.start); const sb = sideOf(c.end);
-      ctx.lineCap = 'round';
-      ctx.strokeStyle = 'rgba(0,0,0,0.55)'; ctx.lineWidth = 7; ctx.beginPath(); ctx.moveTo(x1, y1); ctx.lineTo(x2, y2); ctx.stroke();
-      ctx.strokeStyle = sa === sb ? color[sa] : '#ffffff'; ctx.lineWidth = 4; ctx.beginPath(); ctx.moveTo(x1, y1); ctx.lineTo(x2, y2); ctx.stroke();
-    }
-    // Gelenke
-    pose.forEach((q, i) => {
-      if (i < 11 && i !== 0) return;
-      if (vis(q) < 0.5) return;
-      const [x, y] = P(q);
-      ctx.fillStyle = color[sideOf(i)]; ctx.strokeStyle = 'rgba(0,0,0,0.6)'; ctx.lineWidth = 2;
-      ctx.beginPath(); ctx.arc(x, y, i === 0 ? 6 : 5, 0, Math.PI * 2); ctx.fill(); ctx.stroke();
-    });
-    // Winkel an den Gelenken
-    if (opt.angles) {
-      const a = poseAngles(pose, (video.videoWidth || 1) / (video.videoHeight || 1));
-      const j = SIDE[a.side];
-      const label = (deg, q) => {
-        if (deg == null) return;
-        const [x, y] = P(q); const txt = `${Math.round(deg)}°`;
-        ctx.font = '600 14px -apple-system, system-ui, sans-serif';
-        const w = ctx.measureText(txt).width + 12;
-        ctx.fillStyle = 'rgba(0,0,0,0.72)'; ctx.beginPath(); ctx.roundRect ? ctx.roundRect(x + 10, y - 12, w, 24, 8) : ctx.rect(x + 10, y - 12, w, 24); ctx.fill();
-        ctx.fillStyle = '#fff'; ctx.fillText(txt, x + 16, y + 5);
-      };
-      label(a.knee, pose[j.kn]); label(a.hip, pose[j.hip]); label(a.elbow, pose[j.el]);
-    }
+    drawPoseOn(ctx, pose, lib.conns, r, opt.angles, (video.videoWidth || 1) / (video.videoHeight || 1));
   }
 
   function updatePanel() {
@@ -2638,70 +2841,6 @@ function openViewer(meta) {
     return out;
   }
 
-  function setsLine() {
-    const w = workoutOn(meta.date);
-    const en = w && w.entries.find((e) => e.exerciseId === meta.exerciseId);
-    const ex = exById(meta.exerciseId);
-    const timed = !!(ex && ex.timed);
-    const done = en ? en.sets.filter(isDone) : [];
-    const sets = done.length ? `Sätze: ${done.map((x) => `${x.w ? `${fmt(x.w)} kg` : 'Eigengewicht'} × ${x.r}${timed ? ' s' : ''}${x.p ? ` @ RPE ${fmt(x.p)}` : ''}`).join(', ')}` : 'Sätze: nicht eingetragen';
-    const plan = en && en.target ? `Plan: ${targetLine(en.target, timed)}` : '';
-    return { sets, plan };
-  }
-
-  /** Text mit Zeilenumbruch auf ein Canvas schreiben; gibt die neue y-Position zurück. */
-  function writeText(ctx, text, x, y, maxW, lineH) {
-    const words = String(text).split(' ');
-    let line = '';
-    for (const wd of words) {
-      const test = line ? `${line} ${wd}` : wd;
-      if (ctx.measureText(test).width > maxW && line) { ctx.fillText(line, x, y); y += lineH; line = wd; } else line = test;
-    }
-    if (line) { ctx.fillText(line, x, y); y += lineH; }
-    return y;
-  }
-
-  function buildSheet(frames) {
-    const W = 1080; const pad = 32; const gap = 16;
-    const portrait = frames[0].img.height > frames[0].img.width;
-    const cols = portrait ? 3 : 2; const rows = Math.ceil(frames.length / cols);
-    const cw = Math.floor((W - pad * 2 - gap * (cols - 1)) / cols);
-    const ch = Math.round((cw * frames[0].img.height) / frames[0].img.width);
-    const capH = 64;
-    const { sets, plan } = setsLine();
-    const ranges = Object.entries(stats).filter(([, v]) => v).map(([k, v]) => `${ANGLE_NAMES[k]} ${Math.round(v.min)}–${Math.round(v.max)}°`).join(' · ');
-    const head = [
-      { t: `${name} – Technik-Check`, f: '700 40px', h: 50 },
-      { t: `${dfFull.format(fromDateStr(meta.date))} · ${APP_NAME}`, f: '400 26px', h: 36 },
-      { t: sets, f: '600 26px', h: 34 },
-      plan ? { t: plan, f: '400 26px', h: 34 } : null,
-      ranges ? { t: `Gemessene Winkel im Video: ${ranges}`, f: '400 24px', h: 32 } : null,
-      { t: 'Skelett: blau = linke Körperseite, orange = rechte, gelb = Bewegungsbahn. Winkel aus 2D-Erkennung (grobe Werte).', f: '400 22px', h: 30 },
-    ].filter(Boolean);
-    // Höhe des Kopfes mit Umbrüchen messen
-    const m = document.createElement('canvas').getContext('2d');
-    let headH = pad;
-    for (const l of head) { m.font = `${l.f} -apple-system, system-ui, sans-serif`; headH = writeText({ measureText: (x) => m.measureText(x), fillText: () => {} }, l.t, 0, headH, W - pad * 2, l.h); }
-    headH += 12;
-    const c = document.createElement('canvas');
-    c.width = W; c.height = headH + rows * (ch + capH + gap) + pad - gap;
-    const ctx = c.getContext('2d');
-    ctx.fillStyle = '#ffffff'; ctx.fillRect(0, 0, c.width, c.height);
-    ctx.fillStyle = '#0b0b0b'; ctx.textBaseline = 'top';
-    let y = pad;
-    for (const l of head) { ctx.font = `${l.f} -apple-system, system-ui, sans-serif`; ctx.fillStyle = l === head[0] ? '#0b0b0b' : '#3a3936'; y = writeText(ctx, l.t, pad, y, W - pad * 2, l.h); }
-    frames.forEach((f, i) => {
-      const x = pad + (i % cols) * (cw + gap);
-      const yy = headH + Math.floor(i / cols) * (ch + capH + gap);
-      ctx.drawImage(f.img, x, yy, cw, ch);
-      ctx.fillStyle = '#0b0b0b'; ctx.font = '700 24px -apple-system, system-ui, sans-serif';
-      ctx.fillText(`${i + 1} · ${nf.format(Math.round(f.t * 10) / 10)} s`, x, yy + ch + 6);
-      ctx.fillStyle = '#52514e'; ctx.font = '400 20px -apple-system, system-ui, sans-serif';
-      ctx.fillText(f.angles || 'kein Skelett erkannt', x, yy + ch + 36, cw);
-    });
-    return c;
-  }
-
   let sharing = false;
   async function shareForClaude() {
     if (sharing) return;
@@ -2712,20 +2851,12 @@ function openViewer(meta) {
       if (opt.skel && !lib) await startPose();
       const frames = await captureFrames(6, (i, n) => { label.textContent = `Bild ${i} von ${n} …`; });
       if (closed || !frames.length) return;
-      const sheet = buildSheet(frames);
-      const blob = await new Promise((r) => sheet.toBlob(r, 'image/jpeg', 0.85));
-      const file = new File([blob], `${APP_NAME} ${name} ${meta.date}.jpg`, { type: 'image/jpeg' });
-      const { sets } = setsLine();
-      const text = `Hier ist mein Technik-Check für ${name} (${dfFull.format(fromDateStr(meta.date))}). ${sets}. Das Bild zeigt 6 Momente aus meinem Video mit Skelett und Winkeln. Was ist gut, was kann ich verbessern, und worauf soll ich beim nächsten Training achten?`;
-      if (navigator.canShare && navigator.canShare({ files: [file] })) {
-        try { await navigator.share({ files: [file], text }); return; } catch (e) { if (e && e.name === 'AbortError') return; }
-      }
-      // Ohne Teilen-Menü (z. B. am Computer): Bild herunterladen + Text kopieren
-      const u = URL.createObjectURL(file);
-      const a = h('a', { href: u, download: file.name });
-      document.body.append(a); a.click(); a.remove();
-      setTimeout(() => URL.revokeObjectURL(u), 10000);
-      try { await navigator.clipboard.writeText(text); toast('Bild gespeichert, Frage kopiert'); } catch { toast('Bild gespeichert'); }
+      const sheet = buildSheet(frames, { name, date: meta.date, exerciseId: meta.exerciseId, ranges: rangesText(stats) });
+      const file = await canvasFile(sheet, `${APP_NAME} ${name} ${meta.date}.jpg`);
+      const { sets } = sheetSetsInfo(meta.exerciseId, meta.date);
+      const note = entryNote(meta.exerciseId, meta.date);
+      const text = `Hier ist mein Technik-Check für ${name} (${dfFull.format(fromDateStr(meta.date))}). ${sets}.${note ? ` Meine Notiz: ${note}` : ''} Das Bild zeigt 6 Momente aus meinem Video mit Skelett und Winkeln. Was ist gut, was kann ich verbessern, und worauf soll ich beim nächsten Training achten?`;
+      await shareOut([file], text);
     } catch (e) {
       console.warn('Teilen:', e);
       toast('Das Bild konnte nicht erstellt werden', true);
@@ -2770,12 +2901,291 @@ function openViewer(meta) {
   }).catch(() => { status.textContent = 'Video konnte nicht geladen werden.'; });
 }
 
+/* ----- Gemeinsame Bausteine: Skelett zeichnen, Übersichtsbild, Teilen ----- */
+
+const POSE_COLOR = { L: '#3987e5', R: '#eb6834', C: '#ffffff' };
+
+/** Skelett (Knochen, Gelenke, Winkel) in das Rechteck r = {x, y, w, h} zeichnen. */
+function drawPoseOn(ctx, lm, conns, r, withAngles, ar) {
+  const P = (q) => [r.x + q.x * r.w, r.y + q.y * r.h];
+  const sideOf = (i) => (i <= 10 ? 'C' : i % 2 ? 'L' : 'R');
+  ctx.lineCap = 'round';
+  for (const c of conns) {
+    const a = lm[c.start]; const b = lm[c.end];
+    if (vis(a) < 0.5 || vis(b) < 0.5 || (c.start <= 10 && c.end <= 10)) continue;
+    const [x1, y1] = P(a); const [x2, y2] = P(b);
+    const sa = sideOf(c.start); const sb = sideOf(c.end);
+    ctx.strokeStyle = 'rgba(0,0,0,0.55)'; ctx.lineWidth = 7; ctx.beginPath(); ctx.moveTo(x1, y1); ctx.lineTo(x2, y2); ctx.stroke();
+    ctx.strokeStyle = sa === sb ? POSE_COLOR[sa] : '#ffffff'; ctx.lineWidth = 4; ctx.beginPath(); ctx.moveTo(x1, y1); ctx.lineTo(x2, y2); ctx.stroke();
+  }
+  lm.forEach((q, i) => {
+    if ((i < 11 && i !== 0) || vis(q) < 0.5) return;
+    const [x, y] = P(q);
+    ctx.fillStyle = POSE_COLOR[sideOf(i)]; ctx.strokeStyle = 'rgba(0,0,0,0.6)'; ctx.lineWidth = 2;
+    ctx.beginPath(); ctx.arc(x, y, i === 0 ? 6 : 5, 0, Math.PI * 2); ctx.fill(); ctx.stroke();
+  });
+  if (!withAngles) return;
+  const a = poseAngles(lm, ar);
+  const j = SIDE[a.side];
+  const label = (deg, q) => {
+    if (deg == null) return;
+    const [x, y] = P(q); const txt = `${Math.round(deg)}°`;
+    ctx.font = '600 14px -apple-system, system-ui, sans-serif';
+    ctx.textBaseline = 'alphabetic';
+    const w = ctx.measureText(txt).width + 12;
+    ctx.fillStyle = 'rgba(0,0,0,0.72)'; ctx.beginPath(); if (ctx.roundRect) ctx.roundRect(x + 10, y - 12, w, 24, 8); else ctx.rect(x + 10, y - 12, w, 24); ctx.fill();
+    ctx.fillStyle = '#fff'; ctx.fillText(txt, x + 16, y + 5);
+  };
+  label(a.knee, lm[j.kn]); label(a.hip, lm[j.hip]); label(a.elbow, lm[j.el]);
+}
+
+const angleText = (a) => (a ? ['knee', 'hip', 'elbow', 'trunk'].filter((k) => a[k] != null).map((k) => `${ANGLE_NAMES[k]} ${Math.round(a[k])}°`).join(' · ') : '');
+const rangesText = (st) => Object.entries(st).filter(([, v]) => v).map(([k, v]) => `${ANGLE_NAMES[k]} ${Math.round(v.min)}–${Math.round(v.max)}°`).join(' · ');
+const fmtSetLong = (x, timed) => `${x.w ? `${fmt(x.w)} kg × ` : timed ? '' : 'Eigengewicht × '}${x.r}${timed ? ' s' : ''}${x.p ? ` @ RPE ${fmt(x.p)}` : ''}`;
+function entryOf(exerciseId, date) { const w = workoutOn(date); return w ? w.entries.find((e) => e.exerciseId === exerciseId) : null; }
+const entryNote = (exerciseId, date) => { const en = entryOf(exerciseId, date); return (en && en.note) || ''; };
+
+function sheetSetsInfo(exerciseId, date) {
+  const en = entryOf(exerciseId, date);
+  const ex = exById(exerciseId);
+  const timed = !!(ex && ex.timed);
+  const done = en ? en.sets.filter(isDone) : [];
+  return {
+    sets: done.length ? `Sätze: ${done.map((x) => fmtSetLong(x, timed)).join(', ')}` : 'Sätze: nicht eingetragen',
+    plan: en && en.target ? `Plan: ${targetLine(en.target, timed)}` : '',
+  };
+}
+
+/** Text mit Zeilenumbruch auf ein Canvas schreiben; gibt die neue y-Position zurück. */
+function writeText(ctx, text, x, y, maxW, lineH) {
+  const words = String(text).split(' ');
+  let line = '';
+  for (const wd of words) {
+    const test = line ? `${line} ${wd}` : wd;
+    if (ctx.measureText(test).width > maxW && line) { ctx.fillText(line, x, y); y += lineH; line = wd; } else line = test;
+  }
+  if (line) { ctx.fillText(line, x, y); y += lineH; }
+  return y;
+}
+
+/** Übersichtsbild: Kopf (Übung, Datum, Sätze, Plan, Notiz, Winkel) + Raster aus Einzelbildern. */
+function buildSheet(frames, { name, date, exerciseId, ranges }) {
+  const W = 1080; const pad = 32; const gap = 16;
+  const portrait = frames[0].img.height > frames[0].img.width;
+  const cols = portrait ? 3 : 2; const rows = Math.ceil(frames.length / cols);
+  const cw = Math.floor((W - pad * 2 - gap * (cols - 1)) / cols);
+  const ch = Math.round((cw * frames[0].img.height) / frames[0].img.width);
+  const capH = 64;
+  const { sets, plan } = sheetSetsInfo(exerciseId, date);
+  const note = entryNote(exerciseId, date);
+  const head = [
+    { t: `${name} – Technik-Check`, f: '700 40px', h: 50 },
+    { t: `${dfFull.format(fromDateStr(date))} · ${APP_NAME}`, f: '400 26px', h: 36 },
+    { t: sets, f: '600 26px', h: 34 },
+    plan ? { t: plan, f: '400 26px', h: 34 } : null,
+    note ? { t: `Notiz: ${note}`, f: '400 24px', h: 32 } : null,
+    ranges ? { t: `Gemessene Winkel im Video: ${ranges}`, f: '400 24px', h: 32 } : null,
+    { t: 'Skelett: blau = linke Körperseite, orange = rechte, gelb = Bewegungsbahn. Winkel aus 2D-Erkennung (grobe Werte).', f: '400 22px', h: 30 },
+  ].filter(Boolean);
+  const m = document.createElement('canvas').getContext('2d');
+  let headH = pad;
+  for (const l of head) { m.font = `${l.f} -apple-system, system-ui, sans-serif`; headH = writeText({ measureText: (x) => m.measureText(x), fillText: () => {} }, l.t, 0, headH, W - pad * 2, l.h); }
+  headH += 12;
+  const c = document.createElement('canvas');
+  c.width = W; c.height = headH + rows * (ch + capH + gap) + pad - gap;
+  const ctx = c.getContext('2d');
+  ctx.fillStyle = '#ffffff'; ctx.fillRect(0, 0, c.width, c.height);
+  ctx.textBaseline = 'top';
+  let y = pad;
+  for (const l of head) { ctx.font = `${l.f} -apple-system, system-ui, sans-serif`; ctx.fillStyle = l === head[0] ? '#0b0b0b' : '#3a3936'; y = writeText(ctx, l.t, pad, y, W - pad * 2, l.h); }
+  frames.forEach((f, i) => {
+    const x = pad + (i % cols) * (cw + gap);
+    const yy = headH + Math.floor(i / cols) * (ch + capH + gap);
+    ctx.drawImage(f.img, x, yy, cw, ch);
+    ctx.textBaseline = 'top';
+    ctx.fillStyle = '#0b0b0b'; ctx.font = '700 24px -apple-system, system-ui, sans-serif';
+    ctx.fillText(`${i + 1} · ${nf.format(Math.round(f.t * 10) / 10)} s`, x, yy + ch + 6);
+    ctx.fillStyle = '#52514e'; ctx.font = '400 20px -apple-system, system-ui, sans-serif';
+    ctx.fillText(f.angles || 'kein Skelett erkannt', x, yy + ch + 36, cw);
+  });
+  return c;
+}
+
+const canvasFile = async (c, fileName) => new File([await new Promise((r) => c.toBlob(r, 'image/jpeg', 0.85))], fileName, { type: 'image/jpeg' });
+
+function seekVideo(v, t) {
+  return new Promise((resolve) => {
+    let to = 0;
+    const done = () => { clearTimeout(to); v.removeEventListener('seeked', done); resolve(); };
+    to = setTimeout(done, 3000);
+    v.addEventListener('seeked', done);
+    v.currentTime = t;
+  });
+}
+
+/** Übersichtsbild aus einem gespeicherten Video bauen, ohne den Player zu öffnen. */
+async function makeVideoSheet(meta, onProgress) {
+  const blob = await videoBlob(meta.id);
+  if (!blob) return null;
+  const url = URL.createObjectURL(blob);
+  const v = h('video', { class: 'offscreen-video', muted: true, playsinline: true, preload: 'auto', 'aria-hidden': 'true' });
+  v.muted = true; v.playsInline = true;
+  document.body.append(v);
+  try {
+    v.src = url; v.load();
+    await new Promise((ok, no) => {
+      if (v.readyState >= 2) { ok(); return; }
+      const t = setTimeout(() => no(new Error('Video lädt nicht')), 15000);
+      v.addEventListener('loadeddata', () => { clearTimeout(t); ok(); }, { once: true });
+      v.addEventListener('error', () => { clearTimeout(t); no(new Error('Video-Format nicht lesbar')); }, { once: true });
+      v.play().then(() => v.pause()).catch(() => {}); // iOS lädt Bilddaten oft erst nach einem kurzen Start
+    });
+    let lib = null;
+    try { lib = await loadPose(); } catch { lib = null; } // ohne Internet beim ersten Mal: Bilder ohne Skelett
+    const dur = Number.isFinite(v.duration) && v.duration > 0 ? v.duration : 0;
+    const vw = v.videoWidth || 1; const vh = v.videoHeight || 1;
+    const frames = []; const stats = {}; const n = dur ? 6 : 1;
+    for (let i = 0; i < n; i++) {
+      await seekVideo(v, dur ? Math.max(0, Math.min(dur - 0.05, (dur * (i + 0.5)) / n)) : 0);
+      let lm = null;
+      if (lib) { try { const res = lib.pl.detectForVideo(v, nextPoseTs()); lm = (res && res.landmarks && res.landmarks[0]) || null; } catch { lm = null; } }
+      const sc = Math.min(1, 720 / Math.max(vw, vh));
+      const c = document.createElement('canvas');
+      c.width = Math.round(vw * sc); c.height = Math.round(vh * sc);
+      const ctx = c.getContext('2d');
+      ctx.drawImage(v, 0, 0, c.width, c.height);
+      let a = null;
+      if (lm) {
+        drawPoseOn(ctx, lm, lib.conns, { x: 0, y: 0, w: c.width, h: c.height }, true, vw / vh);
+        a = poseAngles(lm, vw / vh);
+        for (const k of ['knee', 'hip', 'elbow', 'trunk']) {
+          if (a[k] == null) continue;
+          const s0 = stats[k] || { min: a[k], max: a[k] };
+          stats[k] = { min: Math.min(s0.min, a[k]), max: Math.max(s0.max, a[k]) };
+        }
+      }
+      frames.push({ t: v.currentTime, img: c, angles: angleText(a) });
+      if (onProgress) onProgress(i + 1, n);
+    }
+    return buildSheet(frames, { name: exName(meta.exerciseId), date: meta.date, exerciseId: meta.exerciseId, ranges: rangesText(stats) });
+  } finally {
+    v.pause(); v.removeAttribute('src'); v.load(); v.remove();
+    URL.revokeObjectURL(url);
+  }
+}
+
+/** Foto fürs Teilen verkleinern (max. 1600 px, JPEG). */
+async function imageFile(meta, fileName) {
+  const blob = await videoBlob(meta.id);
+  if (!blob) return null;
+  const img = await loadImage(blob);
+  const sc = Math.min(1, 1600 / Math.max(img.naturalWidth, img.naturalHeight));
+  const c = document.createElement('canvas');
+  c.width = Math.round(img.naturalWidth * sc); c.height = Math.round(img.naturalHeight * sc);
+  c.getContext('2d').drawImage(img, 0, 0, c.width, c.height);
+  return canvasFile(c, fileName);
+}
+
+/** Über das iPhone-Teilen-Menü schicken; ohne Menü (Computer): Dateien laden + Text kopieren. */
+async function shareOut(files, text) {
+  if (files.length && navigator.canShare && navigator.canShare({ files })) {
+    try { await navigator.share({ files, text }); return; } catch (e) { if (e && e.name === 'AbortError') return; }
+  } else if (!files.length && navigator.share) {
+    try { await navigator.share({ text }); return; } catch (e) { if (e && e.name === 'AbortError') return; }
+  }
+  for (const f of files) {
+    const u = URL.createObjectURL(f);
+    const a = h('a', { href: u, download: f.name });
+    document.body.append(a); a.click(); a.remove();
+    setTimeout(() => URL.revokeObjectURL(u), 10000);
+  }
+  try { await navigator.clipboard.writeText(text); toast(files.length ? 'Bilder gespeichert, Text kopiert' : 'Text kopiert'); } catch { toast(files.length ? 'Bilder gespeichert' : 'Teilen nicht möglich', !files.length); }
+}
+
+/** Ganzes Training (alle Übungen, Sätze, RPE, Notizen, Fotos, Video-Übersichten) an die Claude-App schicken. */
+let sharingWorkout = false;
+async function shareWorkout(w, btn) {
+  if (sharingWorkout) return;
+  sharingWorkout = true;
+  const label = btn ? btn.lastChild : null;
+  const say = (t) => { if (label) label.textContent = t; };
+  if (btn) btn.disabled = true;
+  try {
+    const files = []; const lines = []; const MAX = 10;
+    lines.push(`Mein Training vom ${dfFull.format(fromDateStr(w.date))}${w.plan ? ` (Plan „${w.plan.planName}“ · ${w.plan.dayName})` : ''}:`);
+    let skipped = 0;
+    for (const en of w.entries) {
+      const ex = exById(en.exerciseId); const timed = !!(ex && ex.timed);
+      const done = en.sets.filter(isDone);
+      lines.push('', `${exName(en.exerciseId)}${ex ? ` (${ex.group})` : ''}`);
+      if (en.target) lines.push(`Plan: ${targetLine(en.target, timed)}`);
+      lines.push(done.length ? `Gemacht: ${done.map((x) => fmtSetLong(x, timed)).join(', ')}` : 'Gemacht: keine Sätze eingetragen');
+      if (en.note) lines.push(`Notiz: ${en.note}`);
+      const refs = [];
+      for (const m of videosFor(en.exerciseId, w.date)) {
+        if (files.length >= MAX) { skipped += 1; continue; }
+        const base = `${APP_NAME} ${exName(en.exerciseId)} ${w.date} ${files.length + 1}.jpg`;
+        let f = null;
+        try {
+          if (m.kind === 'image') { say('Fotos werden vorbereitet …'); f = await imageFile(m, base); }
+          else { f = null; const sheet = await makeVideoSheet(m, (i, k) => say(`Video: Bild ${i} von ${k} …`)); if (sheet) f = await canvasFile(sheet, base); }
+        } catch (e) { console.warn('Medium:', e); f = null; }
+        if (f) { files.push(f); refs.push(`Bild ${files.length}${m.kind === 'image' ? ' (Foto)' : ' (6 Momente aus dem Video mit Skelett und Winkeln)'}`); }
+      }
+      if (refs.length) lines.push(`Dazu: ${refs.join(', ')}`);
+    }
+    if (w.note) lines.push('', `Notiz zum Training: ${w.note}`);
+    if (skipped) lines.push('', `(${skipped} weitere Fotos/Videos habe ich weggelassen – maximal ${MAX} Bilder pro Nachricht.)`);
+    lines.push('', 'Bitte schau dir mein Training an: Was lief gut, was kann ich bei Technik und Belastung verbessern, und was empfiehlst du fürs nächste Training (Gewichte, Wiederholungen, RPE)?');
+    say('Teilen …');
+    await shareOut(files, lines.join('\n'));
+  } catch (e) {
+    console.warn('Training teilen:', e);
+    toast('Das Teilen hat nicht geklappt', true);
+  } finally {
+    sharingWorkout = false;
+    if (btn) { btn.disabled = false; say('Training an Claude schicken'); }
+  }
+}
+
+/* ----- Foto ansehen ----- */
+
+function openImageViewer(meta) {
+  const name = exName(meta.exerciseId);
+  const img = h('img', { class: 'vimg', alt: `Foto ${name}` });
+  let url = ''; let closed = false;
+  const close = () => {
+    if (closed) return; closed = true;
+    document.removeEventListener('keydown', onKey);
+    if (url) URL.revokeObjectURL(url);
+    root.remove();
+    if (!$('#sheet-root').children.length) document.body.classList.remove('modal-open');
+  };
+  const onKey = (e) => { if (e.key === 'Escape') close(); };
+  const root = h('div', { class: 'viewer', role: 'dialog', 'aria-modal': 'true', 'aria-label': `Foto: ${name}` },
+    h('div', { class: 'vhead' }, iconBtn('x', 'Foto schließen', close, 'vclose'),
+      h('div', { class: 'vtitle' }, h('strong', {}, name), h('span', {}, dfShort.format(fromDateStr(meta.date))))),
+    h('div', { class: 'vstage' }, img),
+    h('div', { class: 'vpanel' },
+      h('div', { class: 'vactions' },
+        h('button', { class: 'btn btn-small', type: 'button', onclick: () => saveVideo(meta) }, icon('share', 18), 'Sichern'),
+        iconBtn('trash', 'Foto löschen', async () => {
+          if (!confirm('Dieses Foto löschen?')) return;
+          try { await videoDelete(meta.id); close(); toast('Foto gelöscht'); render(); } catch { toast('Löschen fehlgeschlagen', true); }
+        }, 'danger')),
+      h('p', { class: 'small muted', style: 'margin-top:10px' }, 'Tipp: Im Training „Training an Claude schicken“ nimmt dieses Foto automatisch mit.')));
+  document.body.append(root);
+  document.body.classList.add('modal-open');
+  document.addEventListener('keydown', onKey);
+  videoBlob(meta.id).then((blob) => { if (!blob || closed) return; url = URL.createObjectURL(blob); img.src = url; }).catch(() => toast('Foto konnte nicht geladen werden', true));
+}
+
 async function saveVideo(meta) {
   try {
     const blob = await videoBlob(meta.id);
     if (!blob) return;
     const ext = (meta.name.match(/\.[a-z0-9]+$/i) || ['.mp4'])[0];
-    const file = new File([blob], `${APP_NAME} ${exName(meta.exerciseId)} ${meta.date}${ext}`, { type: meta.type || blob.type || 'video/mp4' });
+    const file = new File([blob], `${APP_NAME} ${exName(meta.exerciseId)} ${meta.date}${ext}`, { type: meta.type || blob.type || (meta.kind === 'image' ? 'image/jpeg' : 'video/mp4') });
     if (navigator.canShare && navigator.canShare({ files: [file] })) {
       try { await navigator.share({ files: [file] }); return; } catch (e) { if (e && e.name === 'AbortError') return; }
     }
