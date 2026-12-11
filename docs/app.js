@@ -1,4 +1,4 @@
-/* FitLog – persönliches Trainingstagebuch.
+/* Elias Fit (intern: FitLog) – persönliches Trainingstagebuch.
    Läuft komplett im Browser, Daten liegen nur lokal (localStorage) auf dem Gerät. */
 'use strict';
 
@@ -6,7 +6,8 @@
    Konstanten & Hilfsfunktionen
    ===================================================================== */
 
-const STORE_KEY = 'fitlog.v1';
+const APP_NAME = 'Elias Fit';
+const STORE_KEY = 'fitlog.v1'; // interner Name bleibt, sonst wären gespeicherte Daten weg
 const GROUPS = ['Brust', 'Rücken', 'Schultern', 'Bizeps', 'Trizeps', 'Unterarme', 'Bauch', 'Beine', 'Gesäß', 'Waden', 'Ganzkörper', 'Sonstiges'];
 const LEGACY_GROUPS = { Arme: 'Bizeps', Core: 'Bauch' }; // Gruppen der ersten App-Version
 
@@ -300,7 +301,7 @@ function sanitizeAthletes(list) {
 /** Prüft & bereinigt geladene/importierte Daten. Wirft bei völlig ungültigem Format. */
 function sanitize(d) {
   if (!d || typeof d !== 'object' || !Array.isArray(d.workouts) || !Array.isArray(d.exercises)) {
-    throw new Error('Das ist keine FitLog-Datei.');
+    throw new Error(`Das ist keine ${APP_NAME}-Datei.`);
   }
   const num = (v) => (v === null || v === undefined || v === '' ? null : Number.isFinite(+v) && +v >= 0 ? +v : null);
   const restOf = (v) => { const r = v == null ? NaN : Math.round(+v); return r >= 15 && r <= 900 ? r : null; };
@@ -1368,7 +1369,7 @@ async function exportBackup() {
   const file = new File([blob], name, { type: 'application/json' });
   try {
     if (navigator.canShare && navigator.canShare({ files: [file] })) {
-      await navigator.share({ files: [file], title: 'FitLog Backup' });
+      await navigator.share({ files: [file], title: `${APP_NAME} Backup` });
     } else {
       const url = URL.createObjectURL(blob);
       const a = h('a', { href: url, download: name });
@@ -1458,7 +1459,7 @@ function renderSettings() {
           state = freshState(); save(true); applyTheme(); toast('Alles zurückgesetzt'); go('training');
         },
       }, icon('trash', 20), 'Alle Daten löschen')),
-    h('p', { class: 'small muted', style: 'text-align:center' }, `FitLog · ${state.workouts.length} Trainings · ${state.exercises.filter((e) => !e.archived).length} Übungen`)));
+    h('p', { class: 'small muted', style: 'text-align:center' }, `${APP_NAME} · ${state.workouts.length} Trainings · ${state.exercises.filter((e) => !e.archived).length} Übungen`)));
   return page;
 }
 
@@ -1962,7 +1963,7 @@ async function pack(obj) {
 
 async function unpack(code) {
   const m = /^FL([12])\.([A-Za-z0-9_-]+)$/.exec(code);
-  if (!m || code.length > 300000) throw new Error('Das ist kein gültiger FitLog-Code.');
+  if (!m || code.length > 300000) throw new Error(`Das ist kein gültiger ${APP_NAME}-Code.`);
   const bytes = fromB64(m[2]);
   let json;
   if (m[1] === '2') {
@@ -2033,7 +2034,7 @@ function sharePlan(plan) {
     openShare({
       title: 'Plan teilen',
       intro: 'Schick diese Nachricht deinen Freunden. Sie tippen auf den Link und übernehmen den Plan. Änderst du den Plan später, schick den Link einfach noch einmal – ihre Einträge bleiben erhalten.',
-      text: `FitLog-Plan „${plan.name}“ von ${plan.author}\n${appLink('p', code)}`,
+      text: `${APP_NAME}-Plan „${plan.name}“ von ${plan.author}\n${appLink('p', code)}`,
     });
   });
 }
@@ -2055,7 +2056,7 @@ function sendResults(plan) {
     openShare({
       title: 'Ergebnisse schicken',
       intro: `Schick diese Nachricht an ${plan.author || 'deinen Trainer'}. Alle deine Trainings zu diesem Plan sind enthalten – du kannst sie jederzeit erneut schicken.`,
-      text: `FitLog-Ergebnisse von ${state.settings.name} zum Plan „${plan.name}“ (${sessions.length} ${sessions.length === 1 ? 'Training' : 'Trainings'})\n${appLink('r', code)}`,
+      text: `${APP_NAME}-Ergebnisse von ${state.settings.name} zum Plan „${plan.name}“ (${sessions.length} ${sessions.length === 1 ? 'Training' : 'Trainings'})\n${appLink('r', code)}`,
     });
   });
 }
@@ -2134,13 +2135,13 @@ function showPreview(sheet, payload, code, viaLink = false) {
       own && own.mine ? null : h('p', { class: 'small', style: 'margin-top:10px' }, 'Hinweis: Du hast diesen Plan nicht selbst erstellt. Die Ergebnisse werden trotzdem gespeichert.')];
     apply = () => { importResults(cr); sheet.close(); toast('Ergebnisse übernommen'); go('plans', { plan: { id: own && own.mine ? own.id : null, mode: 'week' } }); };
   } else {
-    throw new Error('Das ist kein FitLog-Plan und keine Ergebnisse.');
+    throw new Error(`Das ist kein ${APP_NAME}-Plan und keine Ergebnisse.`);
   }
   const needCopy = viaLink && isIOS() && !isStandalone();
   sheet.setBody(h('div', { class: 'form-grid' }, h('div', { class: 'card' }, info),
     blocked ? null : needCopy ? [
       h('button', { class: 'btn btn-primary btn-block', type: 'button', onclick: () => copyText(code) }, 'Code kopieren'),
-      h('p', { class: 'small muted' }, 'Öffne danach FitLog über das Icon auf deinem Home-Bildschirm → „Pläne“ → „Plan oder Ergebnisse einfügen“ und füge den Code ein.'),
+      h('p', { class: 'small muted' }, `Öffne danach ${APP_NAME} über das Icon auf deinem Home-Bildschirm → „Pläne“ → „Plan oder Ergebnisse einfügen“ und füge den Code ein.`),
       h('button', { class: 'btn btn-block', type: 'button', onclick: apply }, 'Trotzdem hier in Safari übernehmen'),
     ] : h('button', { class: 'btn btn-primary btn-block', type: 'button', onclick: apply }, 'Übernehmen')));
 }
@@ -2433,6 +2434,9 @@ function openViewer(meta) {
   const angleBox = h('div', { class: 'vangles', 'aria-live': 'off' });
   const hintBox = h('div', { class: 'vhints' });
   const opt = { skel: true, angles: true, trail: 'wr', rate: 1 };
+  const claudeBtn = h('button', { class: 'btn btn-primary btn-block', type: 'button', onclick: () => shareForClaude() }, icon('share', 20), 'Für Claude teilen');
+  const claudeBox = h('section', { class: 'vclaude' }, claudeBtn,
+    h('p', { class: 'small muted', style: 'margin-top:6px' }, 'Erstellt ein Bild mit 6 Momenten aus dem Video (mit Skelett, Winkeln und deinen Sätzen) und öffnet „Teilen“. Wähle dort die Claude-App – kostet nichts extra.'));
   let pose = null; let lib = null; let url = ''; let rvfc = 0; let raf = 0; let closed = false;
   let stats = {}; let trail = [];
 
@@ -2462,7 +2466,7 @@ function openViewer(meta) {
     h('div', { class: 'vpanel' },
       h('div', { class: 'vcontrols' },
         iconBtn('chevL', 'Ein Bild zurück', () => step(-1)), playBtn, iconBtn('chevR', 'Ein Bild vor', () => step(1)), scrub, timeLbl),
-      optRow, status, angleBox, hintBox,
+      optRow, status, angleBox, hintBox, claudeBox,
       h('div', { class: 'vactions' }, shareBtn,
         h('button', { class: 'btn btn-small', type: 'button', onclick: () => { stats = {}; trail = []; updatePanel(); draw(); } }, 'Werte zurücksetzen'),
         delBtn),
@@ -2595,6 +2599,141 @@ function openViewer(meta) {
     }
   }
 
+  /* ----- „Für Claude teilen“: Übersichtsbild aus 6 Momenten bauen ----- */
+
+  function seekTo(t) {
+    return new Promise((resolve) => {
+      let to = 0;
+      const done = () => { clearTimeout(to); video.removeEventListener('seeked', done); resolve(); };
+      to = setTimeout(done, 3000);
+      video.addEventListener('seeked', done);
+      video.currentTime = t;
+    });
+  }
+
+  /** Nimmt n Momente gleichmäßig über das Video, jeweils mit Skelett (falls an) und gemessenen Winkeln. */
+  async function captureFrames(n, onProgress) {
+    video.pause();
+    const dur = video.duration;
+    const vw = video.videoWidth; const vh = video.videoHeight;
+    const out = [];
+    for (let i = 0; i < n; i++) {
+      await seekTo(Math.max(0, Math.min(dur - 0.05, (dur * (i + 0.5)) / n)));
+      if (closed) return out;
+      if (lib && opt.skel) detect(); // Skelett + Winkel genau für dieses Bild
+      const sc = Math.min(1, 720 / Math.max(vw, vh));
+      const c = document.createElement('canvas');
+      c.width = Math.round(vw * sc); c.height = Math.round(vh * sc);
+      const ctx = c.getContext('2d');
+      ctx.drawImage(video, 0, 0, c.width, c.height);
+      if (lib && opt.skel && pose) {
+        const r = contentRect(); const dpr = window.devicePixelRatio || 1;
+        ctx.drawImage(canvas, r.x * dpr, r.y * dpr, r.w * dpr, r.h * dpr, 0, 0, c.width, c.height);
+      }
+      const a = lib && opt.skel && pose ? poseAngles(pose, vw / vh) : null;
+      const angles = a ? ['knee', 'hip', 'elbow', 'trunk'].filter((k) => a[k] != null).map((k) => `${ANGLE_NAMES[k]} ${Math.round(a[k])}°`).join(' · ') : '';
+      out.push({ t: video.currentTime, img: c, angles });
+      if (onProgress) onProgress(i + 1, n);
+    }
+    return out;
+  }
+
+  function setsLine() {
+    const w = workoutOn(meta.date);
+    const en = w && w.entries.find((e) => e.exerciseId === meta.exerciseId);
+    const ex = exById(meta.exerciseId);
+    const timed = !!(ex && ex.timed);
+    const done = en ? en.sets.filter(isDone) : [];
+    const sets = done.length ? `Sätze: ${done.map((x) => `${x.w ? `${fmt(x.w)} kg` : 'Eigengewicht'} × ${x.r}${timed ? ' s' : ''}${x.p ? ` @ RPE ${fmt(x.p)}` : ''}`).join(', ')}` : 'Sätze: nicht eingetragen';
+    const plan = en && en.target ? `Plan: ${targetLine(en.target, timed)}` : '';
+    return { sets, plan };
+  }
+
+  /** Text mit Zeilenumbruch auf ein Canvas schreiben; gibt die neue y-Position zurück. */
+  function writeText(ctx, text, x, y, maxW, lineH) {
+    const words = String(text).split(' ');
+    let line = '';
+    for (const wd of words) {
+      const test = line ? `${line} ${wd}` : wd;
+      if (ctx.measureText(test).width > maxW && line) { ctx.fillText(line, x, y); y += lineH; line = wd; } else line = test;
+    }
+    if (line) { ctx.fillText(line, x, y); y += lineH; }
+    return y;
+  }
+
+  function buildSheet(frames) {
+    const W = 1080; const pad = 32; const gap = 16;
+    const portrait = frames[0].img.height > frames[0].img.width;
+    const cols = portrait ? 3 : 2; const rows = Math.ceil(frames.length / cols);
+    const cw = Math.floor((W - pad * 2 - gap * (cols - 1)) / cols);
+    const ch = Math.round((cw * frames[0].img.height) / frames[0].img.width);
+    const capH = 64;
+    const { sets, plan } = setsLine();
+    const ranges = Object.entries(stats).filter(([, v]) => v).map(([k, v]) => `${ANGLE_NAMES[k]} ${Math.round(v.min)}–${Math.round(v.max)}°`).join(' · ');
+    const head = [
+      { t: `${name} – Technik-Check`, f: '700 40px', h: 50 },
+      { t: `${dfFull.format(fromDateStr(meta.date))} · ${APP_NAME}`, f: '400 26px', h: 36 },
+      { t: sets, f: '600 26px', h: 34 },
+      plan ? { t: plan, f: '400 26px', h: 34 } : null,
+      ranges ? { t: `Gemessene Winkel im Video: ${ranges}`, f: '400 24px', h: 32 } : null,
+      { t: 'Skelett: blau = linke Körperseite, orange = rechte, gelb = Bewegungsbahn. Winkel aus 2D-Erkennung (grobe Werte).', f: '400 22px', h: 30 },
+    ].filter(Boolean);
+    // Höhe des Kopfes mit Umbrüchen messen
+    const m = document.createElement('canvas').getContext('2d');
+    let headH = pad;
+    for (const l of head) { m.font = `${l.f} -apple-system, system-ui, sans-serif`; headH = writeText({ measureText: (x) => m.measureText(x), fillText: () => {} }, l.t, 0, headH, W - pad * 2, l.h); }
+    headH += 12;
+    const c = document.createElement('canvas');
+    c.width = W; c.height = headH + rows * (ch + capH + gap) + pad - gap;
+    const ctx = c.getContext('2d');
+    ctx.fillStyle = '#ffffff'; ctx.fillRect(0, 0, c.width, c.height);
+    ctx.fillStyle = '#0b0b0b'; ctx.textBaseline = 'top';
+    let y = pad;
+    for (const l of head) { ctx.font = `${l.f} -apple-system, system-ui, sans-serif`; ctx.fillStyle = l === head[0] ? '#0b0b0b' : '#3a3936'; y = writeText(ctx, l.t, pad, y, W - pad * 2, l.h); }
+    frames.forEach((f, i) => {
+      const x = pad + (i % cols) * (cw + gap);
+      const yy = headH + Math.floor(i / cols) * (ch + capH + gap);
+      ctx.drawImage(f.img, x, yy, cw, ch);
+      ctx.fillStyle = '#0b0b0b'; ctx.font = '700 24px -apple-system, system-ui, sans-serif';
+      ctx.fillText(`${i + 1} · ${nf.format(Math.round(f.t * 10) / 10)} s`, x, yy + ch + 6);
+      ctx.fillStyle = '#52514e'; ctx.font = '400 20px -apple-system, system-ui, sans-serif';
+      ctx.fillText(f.angles || 'kein Skelett erkannt', x, yy + ch + 36, cw);
+    });
+    return c;
+  }
+
+  let sharing = false;
+  async function shareForClaude() {
+    if (sharing) return;
+    if (!video.duration || video.readyState < 2) { toast('Das Video lädt noch …'); return; }
+    sharing = true; claudeBtn.disabled = true;
+    const label = claudeBtn.lastChild;
+    try {
+      if (opt.skel && !lib) await startPose();
+      const frames = await captureFrames(6, (i, n) => { label.textContent = `Bild ${i} von ${n} …`; });
+      if (closed || !frames.length) return;
+      const sheet = buildSheet(frames);
+      const blob = await new Promise((r) => sheet.toBlob(r, 'image/jpeg', 0.85));
+      const file = new File([blob], `${APP_NAME} ${name} ${meta.date}.jpg`, { type: 'image/jpeg' });
+      const { sets } = setsLine();
+      const text = `Hier ist mein Technik-Check für ${name} (${dfFull.format(fromDateStr(meta.date))}). ${sets}. Das Bild zeigt 6 Momente aus meinem Video mit Skelett und Winkeln. Was ist gut, was kann ich verbessern, und worauf soll ich beim nächsten Training achten?`;
+      if (navigator.canShare && navigator.canShare({ files: [file] })) {
+        try { await navigator.share({ files: [file], text }); return; } catch (e) { if (e && e.name === 'AbortError') return; }
+      }
+      // Ohne Teilen-Menü (z. B. am Computer): Bild herunterladen + Text kopieren
+      const u = URL.createObjectURL(file);
+      const a = h('a', { href: u, download: file.name });
+      document.body.append(a); a.click(); a.remove();
+      setTimeout(() => URL.revokeObjectURL(u), 10000);
+      try { await navigator.clipboard.writeText(text); toast('Bild gespeichert, Frage kopiert'); } catch { toast('Bild gespeichert'); }
+    } catch (e) {
+      console.warn('Teilen:', e);
+      toast('Das Bild konnte nicht erstellt werden', true);
+    } finally {
+      sharing = false; claudeBtn.disabled = false; label.textContent = 'Für Claude teilen';
+    }
+  }
+
   async function startPose() {
     if (lib || closed) { detect(); return; }
     status.textContent = poseLibP ? 'Skelett wird vorbereitet …' : 'Skelett wird geladen … (beim ersten Mal ca. 15 MB, danach offline)';
@@ -2636,7 +2775,7 @@ async function saveVideo(meta) {
     const blob = await videoBlob(meta.id);
     if (!blob) return;
     const ext = (meta.name.match(/\.[a-z0-9]+$/i) || ['.mp4'])[0];
-    const file = new File([blob], `FitLog ${exName(meta.exerciseId)} ${meta.date}${ext}`, { type: meta.type || blob.type || 'video/mp4' });
+    const file = new File([blob], `${APP_NAME} ${exName(meta.exerciseId)} ${meta.date}${ext}`, { type: meta.type || blob.type || 'video/mp4' });
     if (navigator.canShare && navigator.canShare({ files: [file] })) {
       try { await navigator.share({ files: [file] }); return; } catch (e) { if (e && e.name === 'AbortError') return; }
     }

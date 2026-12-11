@@ -891,3 +891,6 @@ details.sess[open] > summary::after { transform: rotate(-135deg) translateY(-2px
 .vhint { margin: 0 0 8px; padding: 10px 12px; border-radius: 12px; background: var(--accent-soft); font-size: 15px; }
 .vactions { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; margin-top: 12px; }
 .vactions .icon-btn { margin-left: auto; }
+
+/* ---------- Für Claude teilen ---------- */
+.vclaude { margin-top: 14px; }

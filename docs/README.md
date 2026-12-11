@@ -1,4 +1,6 @@
-# FitLog
+# Elias Fit
+
+(intern weiterhin „FitLog“: Speicher-Schlüssel `fitlog.v1`, Video-Datenbank `fitlog-media` – nicht umbenennen, sonst sind gespeicherte Daten weg)
 
 Persönliches Trainingstagebuch als Web-App (PWA): Übungen, Gewichte, Wiederholungen,
 Rekorde und Fortschritts-Diagramme. Keine Server, kein Konto – alle Daten liegen nur
@@ -43,6 +45,8 @@ eine grobe Auswertung (z. B. Tiefe bei Kniebeugen, Bewegungsweg beim Drücken).
 - Alles läuft auf dem Gerät; Videos werden nirgends hochgeladen (IndexedDB `fitlog-media`).
 - Die Pose-Erkennung liegt in `vendor/mediapipe/` (ca. 15 MB, wird erst beim ersten Öffnen eines
   Videos geladen und danach offline aus dem Cache bedient).
+- **Für Claude teilen**: baut aus 6 Momenten (mit Skelett, Winkeln, Sätzen) ein Bild und öffnet das
+  Teilen-Menü – z. B. an die Claude-App schicken und Feedback holen. Läuft lokal, keine API, keine Kosten.
 - Videos sind **nicht** im JSON-Backup und nicht in geteilten Plänen – im Video „Sichern“ legt
   eine Kopie in Fotos/Dateien ab.
 
