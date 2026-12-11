@@ -332,6 +332,7 @@ function sanitize(d) {
         const tg = cleanTarget(en.target);
         if (tg) entry.target = tg;
         if (typeof en.note === 'string' && en.note.trim()) entry.note = en.note.slice(0, 500);
+        if (typeof en.itemId === 'string' && en.itemId) entry.itemId = en.itemId.slice(0, 40);
         return entry;
       });
     for (const en of entries) {
@@ -443,6 +444,12 @@ function pruneWorkout(date) {
 }
 function previousWorkout(date) {
   return state.workouts.filter((w) => w.date < date && w.entries.length).sort((a, b) => (a.date < b.date ? 1 : -1))[0];
+}
+
+/** „Teil 2“, wenn dieselbe Übung mehrmals im Training steht (z. B. schwere Sätze + Back-off). */
+function partLabel(w, entry) {
+  const same = w.entries.filter((e) => e.exerciseId === entry.exerciseId);
+  return same.length > 1 ? `Teil ${same.indexOf(entry) + 1}` : '';
 }
 
 const isDone = (s) => s.r > 0;
@@ -752,7 +759,7 @@ function entryCard(w, entry, onChange) {
 
   const el = h('section', { class: 'card', 'aria-label': exName(entry.exerciseId) },
     h('div', { class: 'entry-head' },
-      h('div', { class: 'titles' }, h('h3', {}, exName(entry.exerciseId)), ex ? h('span', { class: 'chip' }, ex.group) : null),
+      h('div', { class: 'titles' }, h('h3', {}, exName(entry.exerciseId), partLabel(w, entry) ? h('span', { class: 'part' }, ` · ${partLabel(w, entry)}`) : null), ex ? h('span', { class: 'chip' }, ex.group) : null),
       iconBtn('chart', 'Fortschritt ansehen', () => go('progress', { progMode: 'ex', progEx: entry.exerciseId })),
       iconBtn('trash', 'Übung aus Training entfernen', () => {
         const filled = entry.sets.some((st) => st.w != null || st.r != null);
@@ -1583,7 +1590,7 @@ function addDay(plan) {
 
 function addItem(plan, day) {
   openExercisePicker({
-    excludeIds: day.items.map((i) => i.ex),
+    excludeIds: [],
     onPick: (exId) => {
       const timed = isTimed(exId);
       const it = { id: uid(), ex: exId, sets: 3, rmin: timed ? 30 : 8, rmax: timed ? null : 10, rpe: null, w: null, rest: null, note: '' };
@@ -1703,14 +1710,21 @@ function deletePlan(plan) {
 function startPlanDay(plan, day, date) {
   const w = ensureWorkout(date);
   w.plan = { planId: plan.id, dayId: day.id, planName: plan.name, dayName: day.name };
+  const used = new Set();
   for (const it of day.items) {
-    if (w.entries.some((e) => e.exerciseId === it.ex)) continue;
-    const last = lastSessionBefore(it.ex, date);
+    // schon da? (gleicher Plan-Eintrag – oder ein alter Eintrag derselben Übung ohne Verweis)
+    const have = w.entries.find((e) => !used.has(e) && (e.itemId === it.id || (!e.itemId && e.exerciseId === it.ex)));
+    if (have) { used.add(have); continue; }
+    // Gewicht vom letzten Mal genau dieses Plan-Eintrags (z. B. Back-off-Sätze), sonst von der Übung
+    const prevItem = state.workouts.filter((x) => x.date < date).sort((a, b) => (a.date < b.date ? 1 : -1))
+      .map((x) => x.entries.find((e) => e.itemId === it.id && e.sets.some(isDone))).find(Boolean);
+    const lastSets = prevItem ? prevItem.sets.filter(isDone) : (lastSessionBefore(it.ex, date) || {}).sets;
     const sets = Array.from({ length: it.sets }, (_, i) => {
-      const ref = last ? last.sets[i] || last.sets[last.sets.length - 1] : null;
+      const ref = lastSets && lastSets.length ? lastSets[i] || lastSets[lastSets.length - 1] : null;
       return { w: it.w != null ? it.w : ref && ref.w ? ref.w : null, r: null };
     });
-    w.entries.push({ exerciseId: it.ex, sets, target: { sets: it.sets, rmin: it.rmin, rmax: it.rmax, rpe: it.rpe, w: it.w, rest: it.rest, note: it.note } });
+    const entry = { exerciseId: it.ex, itemId: it.id, sets, target: { sets: it.sets, rmin: it.rmin, rmax: it.rmax, rpe: it.rpe, w: it.w, rest: it.rest, note: it.note } };
+    w.entries.push(entry); used.add(entry);
   }
   save(true);
   toast(`${day.name} gestartet`);
@@ -2310,10 +2324,12 @@ function applyTextImport(parsed) {
   for (const t of parsed.trainings) {
     const w = ensureWorkout(t.date);
     if (t.note) w.note = w.note ? `${w.note}\n${t.note}` : t.note;
+    const used = new Set();
     for (const en of t.entries) {
       const exId = resolveExercise(en.n, en.timed);
-      let entry = w.entries.find((e) => e.exerciseId === exId);
+      let entry = w.entries.find((e) => e.exerciseId === exId && !used.has(e));
       if (!entry) { entry = { exerciseId: exId, sets: [] }; w.entries.push(entry); }
+      used.add(entry);
       if (en.sets.length) entry.sets = en.sets.map((x) => ({ ...x }));
       if (en.note) entry.note = en.note;
     }
@@ -2942,17 +2958,22 @@ function drawPoseOn(ctx, lm, conns, r, withAngles, ar) {
 const angleText = (a) => (a ? ['knee', 'hip', 'elbow', 'trunk'].filter((k) => a[k] != null).map((k) => `${ANGLE_NAMES[k]} ${Math.round(a[k])}°`).join(' · ') : '');
 const rangesText = (st) => Object.entries(st).filter(([, v]) => v).map(([k, v]) => `${ANGLE_NAMES[k]} ${Math.round(v.min)}–${Math.round(v.max)}°`).join(' · ');
 const fmtSetLong = (x, timed) => `${x.w ? `${fmt(x.w)} kg × ` : timed ? '' : 'Eigengewicht × '}${x.r}${timed ? ' s' : ''}${x.p ? ` @ RPE ${fmt(x.p)}` : ''}`;
-function entryOf(exerciseId, date) { const w = workoutOn(date); return w ? w.entries.find((e) => e.exerciseId === exerciseId) : null; }
-const entryNote = (exerciseId, date) => { const en = entryOf(exerciseId, date); return (en && en.note) || ''; };
+function entriesOf(exerciseId, date) { const w = workoutOn(date); return w ? w.entries.filter((e) => e.exerciseId === exerciseId) : []; }
+const entryNote = (exerciseId, date) => entriesOf(exerciseId, date).map((e) => e.note).filter(Boolean).join(' / ');
 
 function sheetSetsInfo(exerciseId, date) {
-  const en = entryOf(exerciseId, date);
+  const list = entriesOf(exerciseId, date);
   const ex = exById(exerciseId);
   const timed = !!(ex && ex.timed);
-  const done = en ? en.sets.filter(isDone) : [];
+  const multi = list.length > 1;
+  const parts = list.map((en, i) => {
+    const done = en.sets.filter(isDone);
+    return done.length ? `${multi ? `Teil ${i + 1}: ` : ''}${done.map((x) => fmtSetLong(x, timed)).join(', ')}` : '';
+  }).filter(Boolean);
+  const plans = list.filter((en) => en.target).map((en, i) => `${multi ? `Teil ${i + 1}: ` : ''}${targetLine(en.target, timed)}`);
   return {
-    sets: done.length ? `Sätze: ${done.map((x) => fmtSetLong(x, timed)).join(', ')}` : 'Sätze: nicht eingetragen',
-    plan: en && en.target ? `Plan: ${targetLine(en.target, timed)}` : '',
+    sets: parts.length ? `Sätze: ${parts.join(' | ')}` : 'Sätze: nicht eingetragen',
+    plan: plans.length ? `Plan: ${plans.join(' | ')}` : '',
   };
 }
 
@@ -3114,15 +3135,19 @@ async function shareWorkout(w, btn) {
     const files = []; const lines = []; const MAX = 10;
     lines.push(`Mein Training vom ${dfFull.format(fromDateStr(w.date))}${w.plan ? ` (Plan „${w.plan.planName}“ · ${w.plan.dayName})` : ''}:`);
     let skipped = 0;
+    const sentMedia = new Set();
     for (const en of w.entries) {
       const ex = exById(en.exerciseId); const timed = !!(ex && ex.timed);
       const done = en.sets.filter(isDone);
-      lines.push('', `${exName(en.exerciseId)}${ex ? ` (${ex.group})` : ''}`);
+      const part = partLabel(w, en);
+      lines.push('', `${exName(en.exerciseId)}${part ? ` – ${part}` : ''}${ex ? ` (${ex.group})` : ''}`);
       if (en.target) lines.push(`Plan: ${targetLine(en.target, timed)}`);
       lines.push(done.length ? `Gemacht: ${done.map((x) => fmtSetLong(x, timed)).join(', ')}` : 'Gemacht: keine Sätze eingetragen');
       if (en.note) lines.push(`Notiz: ${en.note}`);
       const refs = [];
       for (const m of videosFor(en.exerciseId, w.date)) {
+        if (sentMedia.has(m.id)) continue; // gleiche Übung mehrmals: Bilder nur einmal schicken
+        sentMedia.add(m.id);
         if (files.length >= MAX) { skipped += 1; continue; }
         const base = `${APP_NAME} ${exName(en.exerciseId)} ${w.date} ${files.length + 1}.jpg`;
         let f = null;
