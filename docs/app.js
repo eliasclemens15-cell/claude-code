@@ -332,6 +332,7 @@ function sanitize(d) {
         const tg = cleanTarget(en.target);
         if (tg) entry.target = tg;
         if (typeof en.note === 'string' && en.note.trim()) entry.note = en.note.slice(0, 500);
+        if (typeof en.itemId === 'string' && en.itemId) entry.itemId = en.itemId.slice(0, 40);
         return entry;
       });
     for (const en of entries) {
@@ -443,6 +444,12 @@ function pruneWorkout(date) {
 }
 function previousWorkout(date) {
   return state.workouts.filter((w) => w.date < date && w.entries.length).sort((a, b) => (a.date < b.date ? 1 : -1))[0];
+}
+
+/** „Teil 2“, wenn dieselbe Übung mehrmals im Training steht (z. B. schwere Sätze + Back-off). */
+function partLabel(w, entry) {
+  const same = w.entries.filter((e) => e.exerciseId === entry.exerciseId);
+  return same.length > 1 ? `Teil ${same.indexOf(entry) + 1}` : '';
 }
 
 const isDone = (s) => s.r > 0;
@@ -752,7 +759,7 @@ function entryCard(w, entry, onChange) {
 
   const el = h('section', { class: 'card', 'aria-label': exName(entry.exerciseId) },
     h('div', { class: 'entry-head' },
-      h('div', { class: 'titles' }, h('h3', {}, exName(entry.exerciseId)), ex ? h('span', { class: 'chip' }, ex.group) : null),
+      h('div', { class: 'titles' }, h('h3', {}, exName(entry.exerciseId), partLabel(w, entry) ? h('span', { class: 'part' }, ` · ${partLabel(w, entry)}`) : null), ex ? h('span', { class: 'chip' }, ex.group) : null),
       iconBtn('chart', 'Fortschritt ansehen', () => go('progress', { progMode: 'ex', progEx: entry.exerciseId })),
       iconBtn('trash', 'Übung aus Training entfernen', () => {
         const filled = entry.sets.some((st) => st.w != null || st.r != null);
@@ -1583,7 +1590,7 @@ function addDay(plan) {
 
 function addItem(plan, day) {
   openExercisePicker({
-    excludeIds: day.items.map((i) => i.ex),
+    excludeIds: [],
     onPick: (exId) => {
       const timed = isTimed(exId);
       const it = { id: uid(), ex: exId, sets: 3, rmin: timed ? 30 : 8, rmax: timed ? null : 10, rpe: null, w: null, rest: null, note: '' };
@@ -1703,14 +1710,21 @@ function deletePlan(plan) {
 function startPlanDay(plan, day, date) {
   const w = ensureWorkout(date);
   w.plan = { planId: plan.id, dayId: day.id, planName: plan.name, dayName: day.name };
+  const used = new Set();
   for (const it of day.items) {
-    if (w.entries.some((e) => e.exerciseId === it.ex)) continue;
-    const last = lastSessionBefore(it.ex, date);
+    // schon da? (gleicher Plan-Eintrag – oder ein alter Eintrag derselben Übung ohne Verweis)
+    const have = w.entries.find((e) => !used.has(e) && (e.itemId === it.id || (!e.itemId && e.exerciseId === it.ex)));
+    if (have) { used.add(have); continue; }
+    // Gewicht vom letzten Mal genau dieses Plan-Eintrags (z. B. Back-off-Sätze), sonst von der Übung
+    const prevItem = state.workouts.filter((x) => x.date < date).sort((a, b) => (a.date < b.date ? 1 : -1))
+      .map((x) => x.entries.find((e) => e.itemId === it.id && e.sets.some(isDone))).find(Boolean);
+    const lastSets = prevItem ? prevItem.sets.filter(isDone) : (lastSessionBefore(it.ex, date) || {}).sets;
     const sets = Array.from({ length: it.sets }, (_, i) => {
-      const ref = last ? last.sets[i] || last.sets[last.sets.length - 1] : null;
+      const ref = lastSets && lastSets.length ? lastSets[i] || lastSets[lastSets.length - 1] : null;
       return { w: it.w != null ? it.w : ref && ref.w ? ref.w : null, r: null };
     });
-    w.entries.push({ exerciseId: it.ex, sets, target: { sets: it.sets, rmin: it.rmin, rmax: it.rmax, rpe: it.rpe, w: it.w, rest: it.rest, note: it.note } });
+    const entry = { exerciseId: it.ex, itemId: it.id, sets, target: { sets: it.sets, rmin: it.rmin, rmax: it.rmax, rpe: it.rpe, w: it.w, rest: it.rest, note: it.note } };
+    w.entries.push(entry); used.add(entry);
   }
   save(true);
   toast(`${day.name} gestartet`);
@@ -2310,10 +2324,12 @@ function applyTextImport(parsed) {
   for (const t of parsed.trainings) {
     const w = ensureWorkout(t.date);
     if (t.note) w.note = w.note ? `${w.note}\n${t.note}` : t.note;
+    const used = new Set();
     for (const en of t.entries) {
       const exId = resolveExercise(en.n, en.timed);
-      let entry = w.entries.find((e) => e.exerciseId === exId);
+      let entry = w.entries.find((e) => e.exerciseId === exId && !used.has(e));
       if (!entry) { entry = { exerciseId: exId, sets: [] }; w.entries.push(entry); }
+      used.add(entry);
       if (en.sets.length) entry.sets = en.sets.map((x) => ({ ...x }));
       if (en.note) entry.note = en.note;
     }
@@ -2672,7 +2688,7 @@ function openViewer(meta) {
   const opt = { skel: true, angles: true, trail: 'wr', rate: 1 };
   const claudeBtn = h('button', { class: 'btn btn-primary btn-block', type: 'button', onclick: () => shareForClaude() }, icon('share', 20), 'Für Claude teilen');
   const claudeBox = h('section', { class: 'vclaude' }, claudeBtn,
-    h('p', { class: 'small muted', style: 'margin-top:6px' }, 'Erstellt ein Bild mit 6 Momenten aus dem Video (mit Skelett, Winkeln und deinen Sätzen) und öffnet „Teilen“. Wähle dort die Claude-App – kostet nichts extra.'));
+    h('p', { class: 'small muted', style: 'margin-top:6px' }, 'Sucht im Video die tiefsten Punkte jeder Wiederholung, macht daraus ein Bild mit Skelett, Winkeln und deinen Sätzen und öffnet „Teilen“. Wähle dort die Claude-App – kostet nichts extra.'));
   let pose = null; let lib = null; let url = ''; let rvfc = 0; let raf = 0; let closed = false;
   let stats = {}; let trail = [];
 
@@ -2802,44 +2818,7 @@ function openViewer(meta) {
     }
   }
 
-  /* ----- „Für Claude teilen“: Übersichtsbild aus 6 Momenten bauen ----- */
-
-  function seekTo(t) {
-    return new Promise((resolve) => {
-      let to = 0;
-      const done = () => { clearTimeout(to); video.removeEventListener('seeked', done); resolve(); };
-      to = setTimeout(done, 3000);
-      video.addEventListener('seeked', done);
-      video.currentTime = t;
-    });
-  }
-
-  /** Nimmt n Momente gleichmäßig über das Video, jeweils mit Skelett (falls an) und gemessenen Winkeln. */
-  async function captureFrames(n, onProgress) {
-    video.pause();
-    const dur = video.duration;
-    const vw = video.videoWidth; const vh = video.videoHeight;
-    const out = [];
-    for (let i = 0; i < n; i++) {
-      await seekTo(Math.max(0, Math.min(dur - 0.05, (dur * (i + 0.5)) / n)));
-      if (closed) return out;
-      if (lib && opt.skel) detect(); // Skelett + Winkel genau für dieses Bild
-      const sc = Math.min(1, 720 / Math.max(vw, vh));
-      const c = document.createElement('canvas');
-      c.width = Math.round(vw * sc); c.height = Math.round(vh * sc);
-      const ctx = c.getContext('2d');
-      ctx.drawImage(video, 0, 0, c.width, c.height);
-      if (lib && opt.skel && pose) {
-        const r = contentRect(); const dpr = window.devicePixelRatio || 1;
-        ctx.drawImage(canvas, r.x * dpr, r.y * dpr, r.w * dpr, r.h * dpr, 0, 0, c.width, c.height);
-      }
-      const a = lib && opt.skel && pose ? poseAngles(pose, vw / vh) : null;
-      const angles = a ? ['knee', 'hip', 'elbow', 'trunk'].filter((k) => a[k] != null).map((k) => `${ANGLE_NAMES[k]} ${Math.round(a[k])}°`).join(' · ') : '';
-      out.push({ t: video.currentTime, img: c, angles });
-      if (onProgress) onProgress(i + 1, n);
-    }
-    return out;
-  }
+  /* ----- „Für Claude teilen“: Übersichtsbild mit den Schlüsselmomenten ----- */
 
   let sharing = false;
   async function shareForClaude() {
@@ -2848,14 +2827,13 @@ function openViewer(meta) {
     sharing = true; claudeBtn.disabled = true;
     const label = claudeBtn.lastChild;
     try {
-      if (opt.skel && !lib) await startPose();
-      const frames = await captureFrames(6, (i, n) => { label.textContent = `Bild ${i} von ${n} …`; });
-      if (closed || !frames.length) return;
-      const sheet = buildSheet(frames, { name, date: meta.date, exerciseId: meta.exerciseId, ranges: rangesText(stats) });
+      video.pause();
+      const sheet = await makeVideoSheet(meta, (msg) => { label.textContent = msg; });
+      if (closed || !sheet) return;
       const file = await canvasFile(sheet, `${APP_NAME} ${name} ${meta.date}.jpg`);
       const { sets } = sheetSetsInfo(meta.exerciseId, meta.date);
       const note = entryNote(meta.exerciseId, meta.date);
-      const text = `Hier ist mein Technik-Check für ${name} (${dfFull.format(fromDateStr(meta.date))}). ${sets}.${note ? ` Meine Notiz: ${note}` : ''} Das Bild zeigt 6 Momente aus meinem Video mit Skelett und Winkeln. Was ist gut, was kann ich verbessern, und worauf soll ich beim nächsten Training achten?`;
+      const text = `Hier ist mein Technik-Check für ${name} (${dfFull.format(fromDateStr(meta.date))}). ${sets}.${note ? ` Meine Notiz: ${note}` : ''} Das Bild zeigt die wichtigsten Momente aus meinem Video (Ausgangsposition und tiefster Punkt der Wiederholungen) mit Skelett und Winkeln. Was ist gut, was kann ich verbessern, und worauf soll ich beim nächsten Training achten?`;
       await shareOut([file], text);
     } catch (e) {
       console.warn('Teilen:', e);
@@ -2942,17 +2920,22 @@ function drawPoseOn(ctx, lm, conns, r, withAngles, ar) {
 const angleText = (a) => (a ? ['knee', 'hip', 'elbow', 'trunk'].filter((k) => a[k] != null).map((k) => `${ANGLE_NAMES[k]} ${Math.round(a[k])}°`).join(' · ') : '');
 const rangesText = (st) => Object.entries(st).filter(([, v]) => v).map(([k, v]) => `${ANGLE_NAMES[k]} ${Math.round(v.min)}–${Math.round(v.max)}°`).join(' · ');
 const fmtSetLong = (x, timed) => `${x.w ? `${fmt(x.w)} kg × ` : timed ? '' : 'Eigengewicht × '}${x.r}${timed ? ' s' : ''}${x.p ? ` @ RPE ${fmt(x.p)}` : ''}`;
-function entryOf(exerciseId, date) { const w = workoutOn(date); return w ? w.entries.find((e) => e.exerciseId === exerciseId) : null; }
-const entryNote = (exerciseId, date) => { const en = entryOf(exerciseId, date); return (en && en.note) || ''; };
+function entriesOf(exerciseId, date) { const w = workoutOn(date); return w ? w.entries.filter((e) => e.exerciseId === exerciseId) : []; }
+const entryNote = (exerciseId, date) => entriesOf(exerciseId, date).map((e) => e.note).filter(Boolean).join(' / ');
 
 function sheetSetsInfo(exerciseId, date) {
-  const en = entryOf(exerciseId, date);
+  const list = entriesOf(exerciseId, date);
   const ex = exById(exerciseId);
   const timed = !!(ex && ex.timed);
-  const done = en ? en.sets.filter(isDone) : [];
+  const multi = list.length > 1;
+  const parts = list.map((en, i) => {
+    const done = en.sets.filter(isDone);
+    return done.length ? `${multi ? `Teil ${i + 1}: ` : ''}${done.map((x) => fmtSetLong(x, timed)).join(', ')}` : '';
+  }).filter(Boolean);
+  const plans = list.filter((en) => en.target).map((en, i) => `${multi ? `Teil ${i + 1}: ` : ''}${targetLine(en.target, timed)}`);
   return {
-    sets: done.length ? `Sätze: ${done.map((x) => fmtSetLong(x, timed)).join(', ')}` : 'Sätze: nicht eingetragen',
-    plan: en && en.target ? `Plan: ${targetLine(en.target, timed)}` : '',
+    sets: parts.length ? `Sätze: ${parts.join(' | ')}` : 'Sätze: nicht eingetragen',
+    plan: plans.length ? `Plan: ${plans.join(' | ')}` : '',
   };
 }
 
@@ -2969,13 +2952,13 @@ function writeText(ctx, text, x, y, maxW, lineH) {
 }
 
 /** Übersichtsbild: Kopf (Übung, Datum, Sätze, Plan, Notiz, Winkel) + Raster aus Einzelbildern. */
-function buildSheet(frames, { name, date, exerciseId, ranges }) {
+function buildSheet(frames, { name, date, exerciseId, ranges, notes = [] }) {
   const W = 1080; const pad = 32; const gap = 16;
   const portrait = frames[0].img.height > frames[0].img.width;
   const cols = portrait ? 3 : 2; const rows = Math.ceil(frames.length / cols);
   const cw = Math.floor((W - pad * 2 - gap * (cols - 1)) / cols);
   const ch = Math.round((cw * frames[0].img.height) / frames[0].img.width);
-  const capH = 64;
+  const capH = frames.some((f) => f.label) ? 92 : 64;
   const { sets, plan } = sheetSetsInfo(exerciseId, date);
   const note = entryNote(exerciseId, date);
   const head = [
@@ -2984,7 +2967,8 @@ function buildSheet(frames, { name, date, exerciseId, ranges }) {
     { t: sets, f: '600 26px', h: 34 },
     plan ? { t: plan, f: '400 26px', h: 34 } : null,
     note ? { t: `Notiz: ${note}`, f: '400 24px', h: 32 } : null,
-    ranges ? { t: `Gemessene Winkel im Video: ${ranges}`, f: '400 24px', h: 32 } : null,
+    ...notes.map((t) => ({ t, f: '600 24px', h: 32 })),
+    ranges ? { t: `Gemessene Winkel in den Bildern: ${ranges}`, f: '400 24px', h: 32 } : null,
     { t: 'Skelett: blau = linke Körperseite, orange = rechte, gelb = Bewegungsbahn. Winkel aus 2D-Erkennung (grobe Werte).', f: '400 22px', h: 30 },
   ].filter(Boolean);
   const m = document.createElement('canvas').getContext('2d');
@@ -3005,8 +2989,10 @@ function buildSheet(frames, { name, date, exerciseId, ranges }) {
     ctx.textBaseline = 'top';
     ctx.fillStyle = '#0b0b0b'; ctx.font = '700 24px -apple-system, system-ui, sans-serif';
     ctx.fillText(`${i + 1} · ${nf.format(Math.round(f.t * 10) / 10)} s`, x, yy + ch + 6);
+    let ly = yy + ch + 36;
+    if (f.label) { ctx.fillStyle = '#256abf'; ctx.font = '600 20px -apple-system, system-ui, sans-serif'; ctx.fillText(f.label, x, ly, cw); ly += 28; }
     ctx.fillStyle = '#52514e'; ctx.font = '400 20px -apple-system, system-ui, sans-serif';
-    ctx.fillText(f.angles || 'kein Skelett erkannt', x, yy + ch + 36, cw);
+    ctx.fillText(f.angles || 'kein Skelett erkannt', x, ly, cw);
   });
   return c;
 }
@@ -3015,6 +3001,7 @@ const canvasFile = async (c, fileName) => new File([await new Promise((r) => c.t
 
 function seekVideo(v, t) {
   return new Promise((resolve) => {
+    if (Math.abs(v.currentTime - t) < 0.001 && v.readyState >= 2) { resolve(); return; }
     let to = 0;
     const done = () => { clearTimeout(to); v.removeEventListener('seeked', done); resolve(); };
     to = setTimeout(done, 3000);
@@ -3023,8 +3010,74 @@ function seekVideo(v, t) {
   });
 }
 
-/** Übersichtsbild aus einem gespeicherten Video bauen, ohne den Player zu öffnen. */
+/** Welcher Gelenkwinkel zeigt bei dieser Übung die „tiefste“ Position? */
+function motionKind(name) {
+  const n = String(name).toLowerCase();
+  if (/kreuzheb|deadlift|rumän|good morning|hip thrust|pull-through|rack pull|steifbein|rückenstrecker|glute bridge/.test(n)) return 'hip';
+  if (/bank|drück|press|liegestütz|dips|floor|fliegende|butterfly|curl|rudern|latzieh|klimmz|pullover|row|stirn|trizeps/.test(n)) return 'elbow';
+  return 'knee';
+}
+
+/** Tiefpunkte der Wiederholungen in einer Winkel-Zeitreihe [{t, v}] finden (v klein = tief). */
+function findRepBottoms(pts) {
+  if (pts.length < 6) return [];
+  // Median aus 3 Werten: ein einzelner Ausreißer im Skelett darf zwei Wiederholungen nicht verschmelzen
+  const med3 = (a, b, c) => Math.max(Math.min(a, b), Math.min(Math.max(a, b), c));
+  const sm = pts.map((p, i) => ({ t: p.t, v: med3(pts[Math.max(0, i - 1)].v, p.v, pts[Math.min(pts.length - 1, i + 1)].v) }));
+  const sorted = sm.map((p) => p.v).sort((a, b) => a - b);
+  const lo = sorted[Math.floor(sorted.length * 0.05)]; const hi = sorted[Math.floor(sorted.length * 0.95)];
+  const range = hi - lo;
+  if (!(range >= 45)) return []; // kaum Bewegung – Wackeln des Skeletts ist kleiner, echte Wiederholungen sind 60–110°
+  const enter = lo + range * 0.35; const exit = lo + range * 0.6;
+  const reps = []; let cur = null;
+  for (let i = 0; i < sm.length; i++) {
+    const p = sm[i];
+    if (cur && p.t - cur.last > 2.5) { reps.push(cur); cur = null; } // Lücke: Skelett zu lange verloren
+    if (!cur) { if (p.v < enter) cur = { t: p.t, v: p.v, last: p.t }; continue; }
+    if (p.v < cur.v) { cur.t = p.t; cur.v = p.v; }
+    cur.last = p.t;
+    if (p.v > exit) { reps.push(cur); cur = null; }
+  }
+  if (cur) reps.push(cur);
+  const merged = [];
+  for (const r of reps) {
+    const prev = merged[merged.length - 1];
+    if (prev && r.t - prev.t < 0.6) { if (r.v < prev.v) { prev.t = r.t; prev.v = r.v; } } else merged.push({ t: r.t, v: r.v });
+  }
+  return merged;
+}
+
+/** Schlüsselmomente wählen: Ausgangsposition, auf dem Weg nach unten (tiefste Wdh.), tiefster Punkt von bis zu 4 Wiederholungen. */
+function pickKeyMoments(series, reps) {
+  if (!reps.length) return [];
+  const deepest = reps.reduce((a, r) => (r.v < a.v ? r : a), reps[0]);
+  let chosen = reps;
+  if (reps.length > 4) {
+    const idx = new Set([0, Math.round((reps.length - 1) / 3), Math.round((2 * (reps.length - 1)) / 3), reps.length - 1]);
+    chosen = [...idx].map((i) => reps[i]);
+    if (!chosen.includes(deepest)) { let k = 0; chosen.forEach((r, i) => { if (Math.abs(r.t - deepest.t) < Math.abs(chosen[k].t - deepest.t)) k = i; }); chosen[k] = deepest; }
+  }
+  const out = chosen.map((r) => ({ t: r.t, label: `tiefster Punkt · Wdh. ${reps.indexOf(r) + 1}${r === deepest && reps.length > 1 ? ' (am tiefsten)' : ''}` }));
+  const first = reps[0];
+  const before = series.filter((p) => p.t < first.t && p.t >= first.t - 5);
+  const top = (before.length ? before : series).reduce((a, p) => (p.v > a.v ? p : a), (before.length ? before : series)[0]);
+  if (top && top.t < first.t) out.push({ t: top.t, label: 'oben (Ausgangsposition)' });
+  const di = reps.indexOf(deepest);
+  const from = di > 0 ? reps[di - 1].t : (top ? top.t : deepest.t - 3);
+  const win = series.filter((p) => p.t > from && p.t < deepest.t);
+  if (win.length) {
+    const peak = win.reduce((a, p) => (p.v > a.v ? p : a), win[0]);
+    const mid = (peak.v + deepest.v) / 2;
+    const down = win.filter((p) => p.t > peak.t).reduce((a, p) => (!a || Math.abs(p.v - mid) < Math.abs(a.v - mid) ? p : a), null);
+    if (down && out.every((o) => Math.abs(o.t - down.t) > 0.15)) out.push({ t: down.t, label: 'auf dem Weg nach unten' });
+  }
+  return out.sort((a, b) => a.t - b.t).slice(0, 6);
+}
+
+/** Übersichtsbild aus einem gespeicherten Video bauen, ohne den Player zu öffnen.
+    Mit Skelett: Video einmal durchlaufen, Wiederholungen erkennen und gezielt die tiefsten Punkte zeigen. */
 async function makeVideoSheet(meta, onProgress) {
+  const say = (msg) => { if (onProgress) onProgress(msg); };
   const blob = await videoBlob(meta.id);
   if (!blob) return null;
   const url = URL.createObjectURL(blob);
@@ -3040,15 +3093,72 @@ async function makeVideoSheet(meta, onProgress) {
       v.addEventListener('error', () => { clearTimeout(t); no(new Error('Video-Format nicht lesbar')); }, { once: true });
       v.play().then(() => v.pause()).catch(() => {}); // iOS lädt Bilddaten oft erst nach einem kurzen Start
     });
+    say('Skelett wird geladen …');
     let lib = null;
     try { lib = await loadPose(); } catch { lib = null; } // ohne Internet beim ersten Mal: Bilder ohne Skelett
     const dur = Number.isFinite(v.duration) && v.duration > 0 ? v.duration : 0;
-    const vw = v.videoWidth || 1; const vh = v.videoHeight || 1;
-    const frames = []; const stats = {}; const n = dur ? 6 : 1;
-    for (let i = 0; i < n; i++) {
-      await seekVideo(v, dur ? Math.max(0, Math.min(dur - 0.05, (dur * (i + 0.5)) / n)) : 0);
-      let lm = null;
-      if (lib) { try { const res = lib.pl.detectForVideo(v, nextPoseTs()); lm = (res && res.landmarks && res.landmarks[0]) || null; } catch { lm = null; } }
+    const vw = v.videoWidth || 1; const vh = v.videoHeight || 1; const ar = vw / vh;
+    const name = exName(meta.exerciseId);
+    const detectAt = async (t) => {
+      await seekVideo(v, t);
+      if (!lib) return null;
+      try { const res = lib.pl.detectForVideo(v, nextPoseTs()); return (res && res.landmarks && res.landmarks[0]) || null; } catch { return null; }
+    };
+
+    // 1) Durchlauf: Winkel über die Zeit messen
+    let moments = []; const notes = [];
+    if (lib && dur > 1.5) {
+      const step = Math.max(1 / 6, dur / 240);
+      const samples = [];
+      for (let t = 0.05; t < dur - 0.05; t += step) {
+        const lm = await detectAt(t);
+        samples.push({ t: v.currentTime, a: lm ? poseAngles(lm, ar) : null });
+        say(`Video wird analysiert … ${Math.min(99, Math.round((t / dur) * 100))} %`);
+      }
+      const seen = samples.filter((x) => x.a).length;
+      const prefer = motionKind(name);
+      const allowed = { knee: ['knee', 'hip'], hip: ['hip', 'knee'], elbow: ['elbow'] }[prefer]; // nie z. B. den Ellbogen bei Kniebeugen auswerten
+      let key = null; let reps = []; let series = [];
+      for (const k of allowed) {
+        const sr = samples.filter((x) => x.a && x.a[k] != null).map((x) => ({ t: x.t, v: x.a[k] }));
+        if (sr.length < samples.length * 0.3) continue; // Gelenk zu selten sichtbar – nicht raten
+        const r = findRepBottoms(sr);
+        if (r.length) { key = k; reps = r; series = sr; break; }
+      }
+      if (reps.length) {
+        // 2) Tiefpunkte genauer nachmessen
+        say('Tiefste Punkte werden gesucht …');
+        for (const r of reps) {
+          for (let t = Math.max(0, r.t - step); t <= Math.min(dur - 0.05, r.t + step); t += 1 / 15) {
+            const lm = await detectAt(t);
+            const a = lm ? poseAngles(lm, ar) : null;
+            if (a && a[key] != null && a[key] < r.v) { r.v = a[key]; r.t = v.currentTime; }
+          }
+        }
+        moments = pickKeyMoments(series, reps);
+        const deepest = reps.reduce((a, r) => (r.v < a.v ? r : a), reps[0]);
+        notes.push(`${reps.length} ${reps.length === 1 ? 'Wiederholung' : 'Wiederholungen'} erkannt – Bilder gezielt ausgewählt (tiefster Punkt jeder Wiederholung).`);
+        notes.push(`Tiefste Position: ${ANGLE_NAMES[key]} ${Math.round(deepest.v)}° (Wdh. ${reps.indexOf(deepest) + 1}).`);
+      } else {
+        const vis = samples.filter((x) => x.a && allowed.some((k) => x.a[k] != null)).length;
+        const pct = samples.length ? Math.round(100 - (Math.min(seen, vis) / samples.length) * 100) : 100;
+        notes.push(pct > 40
+          ? `Keine Wiederholungen erkannt: Der Körper war in ${pct} % des Videos verdeckt oder nicht im Bild – Bilder gleichmäßig verteilt.`
+          : 'Keine klaren Wiederholungen erkannt – Bilder gleichmäßig verteilt.');
+      }
+    } else if (!lib) {
+      notes.push('Ohne Skelett (Erkennung konnte nicht geladen werden) – Bilder gleichmäßig verteilt.');
+    }
+    if (!moments.length) {
+      const n = dur ? 6 : 1;
+      moments = Array.from({ length: n }, (_, i) => ({ t: dur ? Math.max(0, Math.min(dur - 0.05, (dur * (i + 0.5)) / n)) : 0, label: '' }));
+    }
+
+    // 3) Ausgewählte Momente zeichnen
+    const frames = []; const stats = {};
+    for (const [i, mo] of moments.entries()) {
+      say(`Bild ${i + 1} von ${moments.length} …`);
+      const lm = await detectAt(mo.t);
       const sc = Math.min(1, 720 / Math.max(vw, vh));
       const c = document.createElement('canvas');
       c.width = Math.round(vw * sc); c.height = Math.round(vh * sc);
@@ -3056,18 +3166,17 @@ async function makeVideoSheet(meta, onProgress) {
       ctx.drawImage(v, 0, 0, c.width, c.height);
       let a = null;
       if (lm) {
-        drawPoseOn(ctx, lm, lib.conns, { x: 0, y: 0, w: c.width, h: c.height }, true, vw / vh);
-        a = poseAngles(lm, vw / vh);
+        drawPoseOn(ctx, lm, lib.conns, { x: 0, y: 0, w: c.width, h: c.height }, true, ar);
+        a = poseAngles(lm, ar);
         for (const k of ['knee', 'hip', 'elbow', 'trunk']) {
           if (a[k] == null) continue;
           const s0 = stats[k] || { min: a[k], max: a[k] };
           stats[k] = { min: Math.min(s0.min, a[k]), max: Math.max(s0.max, a[k]) };
         }
       }
-      frames.push({ t: v.currentTime, img: c, angles: angleText(a) });
-      if (onProgress) onProgress(i + 1, n);
+      frames.push({ t: v.currentTime, img: c, angles: angleText(a), label: mo.label });
     }
-    return buildSheet(frames, { name: exName(meta.exerciseId), date: meta.date, exerciseId: meta.exerciseId, ranges: rangesText(stats) });
+    return buildSheet(frames, { name, date: meta.date, exerciseId: meta.exerciseId, ranges: rangesText(stats), notes });
   } finally {
     v.pause(); v.removeAttribute('src'); v.load(); v.remove();
     URL.revokeObjectURL(url);
@@ -3114,23 +3223,27 @@ async function shareWorkout(w, btn) {
     const files = []; const lines = []; const MAX = 10;
     lines.push(`Mein Training vom ${dfFull.format(fromDateStr(w.date))}${w.plan ? ` (Plan „${w.plan.planName}“ · ${w.plan.dayName})` : ''}:`);
     let skipped = 0;
+    const sentMedia = new Set();
     for (const en of w.entries) {
       const ex = exById(en.exerciseId); const timed = !!(ex && ex.timed);
       const done = en.sets.filter(isDone);
-      lines.push('', `${exName(en.exerciseId)}${ex ? ` (${ex.group})` : ''}`);
+      const part = partLabel(w, en);
+      lines.push('', `${exName(en.exerciseId)}${part ? ` – ${part}` : ''}${ex ? ` (${ex.group})` : ''}`);
       if (en.target) lines.push(`Plan: ${targetLine(en.target, timed)}`);
       lines.push(done.length ? `Gemacht: ${done.map((x) => fmtSetLong(x, timed)).join(', ')}` : 'Gemacht: keine Sätze eingetragen');
       if (en.note) lines.push(`Notiz: ${en.note}`);
       const refs = [];
       for (const m of videosFor(en.exerciseId, w.date)) {
+        if (sentMedia.has(m.id)) continue; // gleiche Übung mehrmals: Bilder nur einmal schicken
+        sentMedia.add(m.id);
         if (files.length >= MAX) { skipped += 1; continue; }
         const base = `${APP_NAME} ${exName(en.exerciseId)} ${w.date} ${files.length + 1}.jpg`;
         let f = null;
         try {
           if (m.kind === 'image') { say('Fotos werden vorbereitet …'); f = await imageFile(m, base); }
-          else { f = null; const sheet = await makeVideoSheet(m, (i, k) => say(`Video: Bild ${i} von ${k} …`)); if (sheet) f = await canvasFile(sheet, base); }
+          else { f = null; const sheet = await makeVideoSheet(m, (msg) => say(`Video: ${msg}`)); if (sheet) f = await canvasFile(sheet, base); }
         } catch (e) { console.warn('Medium:', e); f = null; }
-        if (f) { files.push(f); refs.push(`Bild ${files.length}${m.kind === 'image' ? ' (Foto)' : ' (6 Momente aus dem Video mit Skelett und Winkeln)'}`); }
+        if (f) { files.push(f); refs.push(`Bild ${files.length}${m.kind === 'image' ? ' (Foto)' : ' (Schlüsselmomente aus dem Video: Ausgangsposition und tiefster Punkt der Wiederholungen, mit Skelett und Winkeln)'}`); }
       }
       if (refs.length) lines.push(`Dazu: ${refs.join(', ')}`);
     }
