@@ -7,6 +7,8 @@
    ===================================================================== */
 
 const APP_NAME = 'Elias Fit';
+const APP_VERSION = 10; // bei jedem Update hochzählen (gleich wie CACHE in sw.js)
+const SAFETY_KEY = 'fitlog.v1.safety';
 const STORE_KEY = 'fitlog.v1'; // interner Name bleibt, sonst wären gespeicherte Daten weg
 const GROUPS = ['Brust', 'Rücken', 'Schultern', 'Bizeps', 'Trizeps', 'Unterarme', 'Bauch', 'Beine', 'Gesäß', 'Waden', 'Ganzkörper', 'Sonstiges'];
 const LEGACY_GROUPS = { Arme: 'Bizeps', Core: 'Bauch' }; // Gruppen der ersten App-Version
@@ -420,6 +422,16 @@ const flushSave = () => { if (savePending) save(true); };
 addEventListener('pagehide', flushSave);
 document.addEventListener('visibilitychange', () => { if (document.visibilityState === 'hidden') flushSave(); });
 if (migratedOnLoad) save(true);
+
+/* ----- Sicherheitskopie: einmal am Tag eine Kopie der Daten (falls je etwas verloren geht) ----- */
+function readSafety() { try { const x = JSON.parse(lsGet(SAFETY_KEY) || 'null'); return x && x.data && x.date ? x : null; } catch { return null; } }
+function writeSafety() {
+  if (!state.workouts.length && !state.plans.length) return; // leere Daten überschreiben nie eine gute Kopie
+  const cur = readSafety();
+  if (cur && cur.date === todayStr()) return;
+  lsSet(SAFETY_KEY, JSON.stringify({ date: todayStr(), version: APP_VERSION, data: state }));
+}
+writeSafety();
 
 /* ----- Abfragen ----- */
 
@@ -1417,6 +1429,26 @@ function importBackup(file) {
   reader.readAsText(file);
 }
 
+function safetyCard() {
+  const sc = readSafety();
+  const corrupt = (() => { try { return Object.keys(localStorage).filter((k) => k.startsWith(`${STORE_KEY}.corrupt-`)).sort(); } catch { return []; } })();
+  if (!sc && !corrupt.length) return null;
+  let info = null;
+  try { info = sc ? sanitize(sc.data) : null; } catch { info = null; }
+  const restore = (data, label) => {
+    let next;
+    try { next = sanitize(data); } catch (e) { toast('Diese Kopie ist nicht lesbar', true); return; }
+    if (!confirm(`${label} wiederherstellen?\n\n${next.workouts.length} Trainings, ${next.plans.length} Pläne.\n\nDeine aktuellen Daten werden dadurch ersetzt.`)) return;
+    ensureCatalog(next); state = next; save(true); applyTheme(); toast('Wiederhergestellt'); go('training');
+  };
+  return h('section', { class: 'card' },
+    h('h2', { class: 'card-title' }, 'Sicherheitskopie'),
+    h('p', { class: 'small', style: 'margin-bottom:10px' }, 'Die App legt einmal am Tag automatisch eine Kopie deiner Daten auf diesem Gerät an. Fehlt etwas, kannst du sie hier zurückholen.'),
+    info ? h('button', { class: 'btn btn-block', type: 'button', onclick: () => restore(sc.data, `Kopie vom ${dfDay.format(fromDateStr(sc.date))}`) },
+      `Kopie vom ${dfDay.format(fromDateStr(sc.date))} wiederherstellen (${info.workouts.length} Trainings)`) : null,
+    ...corrupt.slice(-2).map((k) => h('button', { class: 'btn btn-block', type: 'button', style: 'margin-top:8px', onclick: () => { try { restore(JSON.parse(lsGet(k)), 'Gesicherte alte Daten'); } catch { toast('Diese Kopie ist nicht lesbar', true); } } }, 'Gesicherte alte Daten wiederherstellen')));
+}
+
 function renderSettings() {
   const page = h('div', { class: 'page' }, pageHead('Einstellungen'));
   const set = state.settings;
@@ -1476,7 +1508,8 @@ function renderSettings() {
           state = freshState(); save(true); applyTheme(); toast('Alles zurückgesetzt'); go('training');
         },
       }, icon('trash', 20), 'Alle Daten löschen')),
-    h('p', { class: 'small muted', style: 'text-align:center' }, `${APP_NAME} · ${state.workouts.length} Trainings · ${state.exercises.filter((e) => !e.archived).length} Übungen`)));
+    safetyCard(),
+    h('p', { class: 'small muted', style: 'text-align:center' }, `${APP_NAME} · Version ${APP_VERSION} · ${state.workouts.length} Trainings · ${state.exercises.filter((e) => !e.archived).length} Übungen`)));
   return page;
 }
 
@@ -3467,5 +3500,5 @@ addEventListener('hashchange', handleIncoming);
 
 if (navigator.storage && navigator.storage.persist) navigator.storage.persist().catch(() => {});
 if ('serviceWorker' in navigator && /^https?:$/.test(location.protocol)) {
-  addEventListener('load', () => { navigator.serviceWorker.register('sw.js').catch((e) => console.warn('Service Worker:', e)); });
+  addEventListener('load', () => { navigator.serviceWorker.register('sw.js', { updateViaCache: 'none' }).catch((e) => console.warn('Service Worker:', e)); });
 }
