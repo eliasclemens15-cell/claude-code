@@ -1,7 +1,7 @@
 /* Elias Fit Service Worker – macht die App offline-fähig.
    Strategie: gecachte Datei sofort ausliefern, im Hintergrund aktualisieren
    (Updates erscheinen beim nächsten Start der App). */
-const CACHE = 'fitlog-v9';
+const CACHE = 'fitlog-v10';
 const VENDOR_CACHE = 'fitlog-vendor-mediapipe-0.10.14'; // bleibt über App-Updates erhalten
 const ASSETS = [
   './',
@@ -17,7 +17,8 @@ const ASSETS = [
 
 self.addEventListener('install', (event) => {
   event.waitUntil(
-    caches.open(CACHE).then((cache) => cache.addAll(ASSETS)).then(() => self.skipWaiting())
+    // cache: 'reload' – immer frisch vom Server, nie eine alte Zwischenkopie des Browsers in die neue Version übernehmen
+    caches.open(CACHE).then((cache) => cache.addAll(ASSETS.map((u) => new Request(u, { cache: 'reload' })))).then(() => self.skipWaiting())
   );
 });
 
@@ -50,7 +51,8 @@ self.addEventListener('fetch', (event) => {
   event.respondWith(
     caches.open(CACHE).then(async (cache) => {
       const cached = await cache.match(req, { ignoreSearch: true });
-      const network = fetch(req)
+      // no-cache: beim Server nachfragen (günstig dank 304), damit Updates sicher ankommen
+      const network = (req.mode === 'navigate' ? fetch(req.url, { cache: 'no-cache', credentials: 'same-origin' }) : fetch(req, { cache: 'no-cache' }))
         .then((res) => {
           if (res && res.ok) cache.put(req, res.clone());
           return res;
