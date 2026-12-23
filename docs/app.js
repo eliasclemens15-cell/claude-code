@@ -7,7 +7,7 @@
    ===================================================================== */
 
 const APP_NAME = 'Elias Fit';
-const APP_VERSION = 10; // bei jedem Update hochzählen (gleich wie CACHE in sw.js)
+const APP_VERSION = 11; // bei jedem Update hochzählen (gleich wie CACHE in sw.js)
 const SAFETY_KEY = 'fitlog.v1.safety';
 const STORE_KEY = 'fitlog.v1'; // interner Name bleibt, sonst wären gespeicherte Daten weg
 const GROUPS = ['Brust', 'Rücken', 'Schultern', 'Bizeps', 'Trizeps', 'Unterarme', 'Bauch', 'Beine', 'Gesäß', 'Waden', 'Ganzkörper', 'Sonstiges'];
@@ -3080,6 +3080,21 @@ function findRepBottoms(pts) {
   return merged;
 }
 
+/** Tiefpunkt aus fein gemessenen Bildern wählen, ohne Ausreißer des Skeletts zu übernehmen.
+    Ein einzelnes Fehlbild (z. B. Hantelscheibe verdeckt den Körper) zählt nicht: Es zählt der Median
+    aus 3 Nachbarbildern, und er darf nicht weit unter dem groben Wert liegen. */
+function refineBottom(fine, coarse) {
+  if (fine.length < 3) return null;
+  let best = null;
+  for (let i = 1; i < fine.length - 1; i++) {
+    const trio = [fine[i - 1], fine[i], fine[i + 1]].sort((a, b) => a.v - b.v);
+    const mid = trio[1];
+    if (mid.v < coarse - 20) continue; // unplausibler Sprung – kein echter Tiefpunkt
+    if (!best || mid.v < best.v) best = mid;
+  }
+  return best && best.v < coarse ? best : null;
+}
+
 /** Schlüsselmomente wählen: Ausgangsposition, auf dem Weg nach unten (tiefste Wdh.), tiefster Punkt von bis zu 4 Wiederholungen. */
 function pickKeyMoments(series, reps) {
   if (!reps.length) return [];
@@ -3162,11 +3177,14 @@ async function makeVideoSheet(meta, onProgress) {
         // 2) Tiefpunkte genauer nachmessen
         say('Tiefste Punkte werden gesucht …');
         for (const r of reps) {
+          const fine = [];
           for (let t = Math.max(0, r.t - step); t <= Math.min(dur - 0.05, r.t + step); t += 1 / 15) {
             const lm = await detectAt(t);
             const a = lm ? poseAngles(lm, ar) : null;
-            if (a && a[key] != null && a[key] < r.v) { r.v = a[key]; r.t = v.currentTime; }
+            if (a && a[key] != null) fine.push({ t: v.currentTime, v: a[key] });
           }
+          const best = refineBottom(fine, r.v);
+          if (best) { r.t = best.t; r.v = best.v; }
         }
         moments = pickKeyMoments(series, reps);
         const deepest = reps.reduce((a, r) => (r.v < a.v ? r : a), reps[0]);
